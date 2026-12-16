@@ -143,4 +143,5 @@ Tests use made-up IDs and a fake Discord. They never call Discord or AWS.
 
 MIT. See [LICENSE](LICENSE). Security reports: see [SECURITY.md](SECURITY.md).
 Hosted service: [privacy policy](docs/PRIVACY.md) and [terms](docs/TERMS.md).
+Anyone can [report a problem or misuse](docs/TERMS.md#report-a-problem-or-misuse) of the hosted service.
 Not affiliated with Discord Inc. or Anthropic.

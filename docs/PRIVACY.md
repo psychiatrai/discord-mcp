@@ -42,6 +42,7 @@ asked to read it.
 - **Delete your sign-in records sooner, or ask what we hold:** email info@psychiatr.ai with your Discord user ID.
   We reply within 30 days. Depending on where you live (for example under the GDPR or the UK GDPR) you also
   have rights to access, correct, object and complain to your data-protection authority.
+  To report misuse or a security issue, see [Report a problem or misuse](TERMS.md#report-a-problem-or-misuse).
 - **Legal basis (GDPR):** providing the service you asked for (contract), and security logging
   (legitimate interests).
 

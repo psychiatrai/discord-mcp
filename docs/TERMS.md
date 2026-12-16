@@ -23,4 +23,14 @@
 8. **Not affiliated.** We aren't affiliated with or endorsed by Discord Inc. or Anthropic.
 9. **Changes.** We may update these terms. We'll post the new version here with a new date. Continuing to
    use the service after that means you accept them.
-10. **Law.** [Governing law and venue, set once the operating company is chosen.]
+10. **Law.** These terms are governed by the laws of Pakistan. The courts of Pakistan have jurisdiction, but
+    this doesn't remove any protection your own country's consumer or data protection law gives you.
+
+## Report a problem or misuse
+
+Anyone can report misuse, a breach of these terms or a security issue, including server members who don't
+use the connector. Email info@psychiatr.ai. For security issues you can also use GitHub's private
+vulnerability reporting (see [SECURITY.md](../SECURITY.md)). Please don't include message text, passwords or tokens.
+
+We review every report and act on it, for example by blocking a user or server. We aim to reply within
+5 working days.

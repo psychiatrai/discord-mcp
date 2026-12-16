@@ -13,8 +13,9 @@ when you ask it to, and post messages where your server admins allow it. Use it 
   given the bot **Send Messages**. There's no code that edits, deletes, reacts, sends DMs or changes settings.
 - **Posting is clearly labelled and can't ping.** Posts come from the bot and end with
   "Posted via Claude for @you". @everyone, @here, role and user mentions never notify anyone.
-  Each person can post at most 10 times a minute. Claude asks you before each post, because the tool is
-  marked as making changes. Keep that approval on: a message Claude reads could try to trick it into posting.
+  Each person can post at most 10 times a minute, and make at most 60 read requests a minute.
+  Claude asks you before each post, unless you have set this tool to always allow. Keep that approval on:
+  a message Claude reads could try to trick it into posting.
 - **You only see (and post) what you already could.** You sign in with Discord. For every request, the server
   works out your permissions from your roles and the channel's settings in Discord, at that moment.
   A channel is readable only if both you and the bot can see it and read its history, and you can post
@@ -23,8 +24,9 @@ when you ask it to, and post messages where your server admins allow it. Use it 
 - **Server admins stay in control.** The bot sees only the channels an admin grants it.
   Kick the bot and access stops at once.
 - **No message storage.** Messages go from Discord straight to Claude and are never written to disk.
-  The only stored data is sign-in records (encrypted, they stop working after 30 days
-  of no use and are then deleted automatically).
+  The only stored data is sign-in records (encrypted, removed after 30 days of no use; the database
+  deletes expired records within a few days) and per-minute counters of how many reads and posts
+  each person made (Discord user ID and a count only).
   Logs hold IDs and counts, never message text or search terms.
 
 What Claude does with the messages it reads is covered by your Claude plan's terms.
@@ -42,6 +44,10 @@ Claude plan, turn off "Help improve Claude" in Claude's privacy settings.
 | `get_message` | One message, for example the one a reply points to |
 | `search_recent` | Text search over up to 1,000 recent messages (Discord gives bots no search API) |
 | `post_message` | Post in a channel or public thread, or reply to a message (asks you first) |
+
+## Known limits
+
+- Posts come from the bot, so a channel's slow mode applies to the bot as a whole, not to each person.
 
 ## Use the hosted version
 

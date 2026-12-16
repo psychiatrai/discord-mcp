@@ -32,9 +32,11 @@ AWS_REGION: str = os.environ.get("AWS_REGION", "us-east-1")
 # Secrets Manager secret holding the JSON keys listed in app_secrets.py.
 SECRET_ID: str = os.environ.get("DISCORD_MCP_SECRET_ID", "discord-mcp")
 
-# Read limits, to keep tool results well under Claude's ~150k character cap.
+# Read limits. MAX_RESULT_CHARS keeps each result well under Claude's ~150k character cap.
 MAX_MESSAGES_PER_CALL = 100
 MAX_SEARCH_SCAN = 1000
 MAX_CONTENT_CHARS = 4000
-MAX_SERVERS_CHECKED = 100
+MAX_SERVERS_CHECKED = 100  # servers listed per call
 POSTS_PER_MINUTE = 10  # per person, shared across all running copies
+READS_PER_MINUTE = 60  # per person; protects the bot's shared Discord allowance
+MAX_RESULT_CHARS = 100_000  # total message text per tool result

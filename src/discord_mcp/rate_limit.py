@@ -1,10 +1,9 @@
-"""Per-person post limits.
+"""Per-person limits on posts and on reads.
 
 The hosted server runs as several copies at once, so the count must be shared:
 DynamoDBRateLimiter keeps one counter per Discord user per minute in the sign-in table.
-Each counter holds only a user ID, a count and an expiry time, it stops counting after
-2 minutes, and DynamoDB deletes it automatically, usually within a few days.
-No message content is stored.
+Each counter holds only a user ID, a count and an expiry time. It stops counting after
+2 minutes, and DynamoDB deletes it within a few days. No message content is stored.
 """
 
 from __future__ import annotations
@@ -21,7 +20,7 @@ class RateLimited(Exception):
 
 class RateLimiter(Protocol):
     async def hit(self, user_id: str) -> None:
-        """Count one post; raise RateLimited when over the limit."""
+        """Count one call; raise RateLimited when over the limit."""
 
 
 class MemoryRateLimiter:
@@ -44,9 +43,9 @@ class MemoryRateLimiter:
 class DynamoDBRateLimiter:
     """Shared across all running copies: one atomic counter per user per minute."""
 
-    COLLECTION = "post-rate"
-
-    def __init__(self, table: str, region: str, per_minute: int, client: Any = None) -> None:
+    def __init__(
+        self, table: str, region: str, per_minute: int, client: Any = None, *, collection: str = "post-rate"
+    ) -> None:
         if client is None:
             import boto3
 
@@ -54,13 +53,14 @@ class DynamoDBRateLimiter:
         self._client = client
         self._table = table
         self._per_minute = per_minute
+        self._collection = collection
 
     def _hit_sync(self, user_id: str) -> None:
         minute = int(time.time() // 60)
         try:
             self._client.update_item(
                 TableName=self._table,
-                Key={"collection": {"S": self.COLLECTION}, "key": {"S": f"{user_id}:{minute}"}},
+                Key={"collection": {"S": self._collection}, "key": {"S": f"{user_id}:{minute}"}},
                 UpdateExpression="ADD n :one SET #ttl = :ttl",
                 ConditionExpression="attribute_not_exists(n) OR n < :limit",
                 ExpressionAttributeNames={"#ttl": "ttl"},

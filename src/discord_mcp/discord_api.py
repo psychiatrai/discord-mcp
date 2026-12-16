@@ -1,16 +1,22 @@
 """Minimal Discord REST client: GET requests, plus one POST to send a message.
 
-Nothing is cached between requests except the bot's own user ID.
+Nothing about people or messages is cached. Only the bot's own user ID and the list of
+server IDs the bot is in are kept in memory (the list for 5 minutes).
 """
 
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 import httpx
 
 API = "https://discord.com/api/v10"
+MAX_RETRY_WAIT = 10.0  # seconds; longer waits fail fast instead of holding the request open
+BOT_GUILDS_TTL = 300.0
+GUILD_PAGE = 200
+MAX_GUILD_PAGES = 25  # up to 5,000 servers
 
 
 class DiscordError(Exception):
@@ -38,6 +44,7 @@ class DiscordClient:
         self._http = http or httpx.AsyncClient(timeout=15)
         self._bot_auth = f"Bot {bot_token}"
         self._bot_user_id: str | None = None
+        self._bot_guilds: tuple[float, frozenset[str]] | None = None
 
     async def _request(
         self,
@@ -50,13 +57,18 @@ class DiscordClient:
     ) -> Any:
         headers = {
             "Authorization": f"Bearer {user_token}" if user_token else self._bot_auth,
-            "User-Agent": "DiscordBot (https://github.com/psychiatrai/discord-mcp, 0.3)",
+            "User-Agent": "DiscordBot (https://github.com/psychiatrai/discord-mcp, 0.1.0)",
         }
         for _ in range(3):
             resp = await self._http.request(method, f"{API}{path}", headers=headers, params=params, json=json)
             if resp.status_code == 429:
-                retry = float(resp.json().get("retry_after", 1))
-                await asyncio.sleep(min(retry, 5))
+                try:
+                    retry = float(resp.json().get("retry_after", 1))
+                except (ValueError, AttributeError):
+                    retry = MAX_RETRY_WAIT + 1  # not Discord's JSON (e.g. a Cloudflare block): don't retry
+                if retry > MAX_RETRY_WAIT:
+                    break
+                await asyncio.sleep(retry)
                 continue
             if resp.status_code in (403, 404):
                 raise NotFound("not found or not permitted")
@@ -72,8 +84,19 @@ class DiscordClient:
 
     # --- as the signed-in person (their OAuth token, "guilds" scope) ---
 
+    async def _all_guilds(self, user_token: str | None) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        params = {"limit": str(GUILD_PAGE)}
+        for _ in range(MAX_GUILD_PAGES):
+            page = _list(await self._get("/users/@me/guilds", params, user_token=user_token))
+            out += page
+            if len(page) < GUILD_PAGE:
+                break
+            params = {"limit": str(GUILD_PAGE), "after": str(page[-1]["id"])}
+        return out
+
     async def user_guilds(self, user_token: str) -> list[dict[str, Any]]:
-        return _list(await self._get("/users/@me/guilds", {"limit": "200"}, user_token=user_token))
+        return await self._all_guilds(user_token)
 
     # --- as the bot ---
 
@@ -81,6 +104,15 @@ class DiscordClient:
         if self._bot_user_id is None:
             self._bot_user_id = str(_obj(await self._get("/users/@me"))["id"])
         return self._bot_user_id
+
+    async def bot_guild_ids(self) -> frozenset[str]:
+        """Servers the bot is in. One paged call instead of probing each server (which Discord
+        would count as invalid requests for servers the bot isn't in)."""
+        now = time.monotonic()
+        if self._bot_guilds is None or now - self._bot_guilds[0] > BOT_GUILDS_TTL:
+            ids = frozenset(str(g["id"]) for g in await self._all_guilds(None))
+            self._bot_guilds = (now, ids)
+        return self._bot_guilds[1]
 
     async def guild(self, guild_id: str) -> dict[str, Any]:
         return _obj(await self._get(f"/guilds/{guild_id}"))

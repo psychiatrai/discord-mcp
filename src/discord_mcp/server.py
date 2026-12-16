@@ -91,8 +91,12 @@ def build(reader: Reader, auth: AuthProvider | None) -> FastMCP:
         limit: Annotated[int, Field(ge=1, le=100, description="How many messages")] = 50,
         before: Annotated[str | None, Field(description="Only messages before this message ID")] = None,
         after: Annotated[str | None, Field(description="Only messages after this message ID")] = None,
-    ) -> list[dict[str, Any]]:
-        """Read recent messages from a channel or public thread, oldest first."""
+    ) -> dict[str, Any]:
+        """Read recent messages from a channel or public thread, oldest first.
+
+        If `more` is true, older messages were left out to keep the result small: call again
+        with `before` set to the first message's ID.
+        """
         return await guarded(reader.read_messages(channel_id, current_caller(), limit, before, after))
 
     @mcp.tool(annotations=READ_ONLY)
@@ -108,8 +112,11 @@ def build(reader: Reader, auth: AuthProvider | None) -> FastMCP:
         channel_id: ChannelId,
         query: Annotated[str, Field(min_length=1, max_length=200, description="Text to look for")],
         scan: Annotated[int, Field(ge=1, le=1000, description="How many recent messages to scan")] = 500,
-    ) -> list[dict[str, Any]]:
-        """Find recent messages containing some text (scans history; bots have no search API)."""
+    ) -> dict[str, Any]:
+        """Find recent messages containing some text, newest first (scans history; bots have no search API).
+
+        If `more` is true, older matches were left out to keep the result small.
+        """
         return await guarded(reader.search_recent(channel_id, query, current_caller(), scan))
 
     @mcp.tool(annotations=POSTS)
@@ -175,6 +182,10 @@ def create_app() -> Any:
         max_scan=config.MAX_SEARCH_SCAN,
         max_chars=config.MAX_CONTENT_CHARS,
         max_servers=config.MAX_SERVERS_CHECKED,
+        max_result_chars=config.MAX_RESULT_CHARS,
         rate_limiter=DynamoDBRateLimiter(config.DYNAMODB_TABLE, config.AWS_REGION, config.POSTS_PER_MINUTE),
+        read_limiter=DynamoDBRateLimiter(
+            config.DYNAMODB_TABLE, config.AWS_REGION, config.READS_PER_MINUTE, collection="read-rate"
+        ),
     )
     return build(reader, auth).http_app(path="/mcp", stateless_http=True, json_response=True)

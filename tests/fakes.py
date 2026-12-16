@@ -98,6 +98,7 @@ class FakeDiscord:
         }
         self.history = [msg(i, f"message {i} deploy" if i % 2 else f"message {i}") for i in range(250, 0, -1)]
         self.content_reads: list[str] = []
+        self.guild_calls: list[str] = []
 
     def _bot_sees(self, channel_id: str) -> bool:
         ch = self.channels[channel_id]
@@ -121,7 +122,11 @@ class FakeDiscord:
     async def bot_user_id(self) -> str:
         return BOT
 
+    async def bot_guild_ids(self) -> frozenset[str]:
+        return frozenset(g for (g, u) in self.members if u == BOT)
+
     async def guild(self, guild_id: str) -> dict[str, Any]:
+        self.guild_calls.append(guild_id)
         if guild_id not in self.guilds:
             raise NotFound("x")
         return self.guilds[guild_id]

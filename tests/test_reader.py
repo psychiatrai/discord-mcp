@@ -28,16 +28,16 @@ def reader(fake: FakeDiscord) -> Reader:
 
 
 async def test_member_reads_role_channel_oldest_first(reader: Reader) -> None:
-    out = await reader.read_messages(ENG, member, limit=3)
+    out = (await reader.read_messages(ENG, member, limit=3))["messages"]
     assert [m["content"] for m in out] == ["message 248", "message 249 deploy", "message 250"]
 
 
 async def test_member_reads_public_thread_of_readable_channel(reader: Reader) -> None:
-    assert len(await reader.read_messages(THREAD_ENG, member, limit=2)) == 2
+    assert len((await reader.read_messages(THREAD_ENG, member, limit=2))["messages"]) == 2
 
 
 async def test_owner_reads_everything_the_bot_can(reader: Reader) -> None:
-    assert await reader.read_messages(ENG, owner, limit=1)
+    assert (await reader.read_messages(ENG, owner, limit=1))["messages"]
 
 
 @pytest.mark.parametrize(
@@ -111,12 +111,38 @@ async def test_list_threads_public_only(reader: Reader) -> None:
 
 
 async def test_limit_capped_and_search_bounded(reader: Reader) -> None:
-    assert len(await reader.read_messages(ENG, member, limit=10_000)) == 100
+    assert len((await reader.read_messages(ENG, member, limit=10_000))["messages"]) == 100
     hits = await reader.search_recent(ENG, "DEPLOY", member, scan=250)
-    assert len(hits) == 125
-    assert await reader.search_recent(ENG, "   ", member) == []
+    assert len(hits["messages"]) == 125 and hits["more"] is False
+    assert await reader.search_recent(ENG, "   ", member) == {"messages": [], "more": False}
 
 
 async def test_long_content_truncated(reader: Reader, fake: FakeDiscord) -> None:
     fake.history = [{"id": "500000000000000001", "author": {}, "content": "x" * 50}]
-    assert (await reader.read_messages(ENG, member, limit=1))[0]["content"].endswith("[truncated]")
+    assert (await reader.read_messages(ENG, member, limit=1))["messages"][0]["content"].endswith("[truncated]")
+
+
+async def test_list_servers_never_probes_servers_without_the_bot(reader: Reader, fake: FakeDiscord) -> None:
+    await reader.list_servers(member)
+    assert fake.guild_calls == []  # uses the bot's own server list, no per-server requests
+
+
+async def test_results_capped_by_size_keeping_newest(fake: FakeDiscord) -> None:
+    reader = Reader(fake, max_result_chars=2_000)  # type: ignore[arg-type]
+    out = await reader.read_messages(ENG, member, limit=100)
+    assert out["more"] is True
+    assert 0 < len(out["messages"]) < 100
+    assert out["messages"][-1]["content"] == "message 250"  # newest kept, still oldest first
+    hits = await reader.search_recent(ENG, "deploy", member, scan=250)
+    assert hits["more"] is True and hits["messages"][0]["content"] == "message 249 deploy"
+
+
+async def test_reads_rate_limited_per_person(fake: FakeDiscord) -> None:
+    from discord_mcp.rate_limit import MemoryRateLimiter
+
+    reader = Reader(fake, read_limiter=MemoryRateLimiter(2))  # type: ignore[arg-type]
+    await reader.list_servers(member)
+    await reader.read_messages(ENG, member, limit=1)
+    with pytest.raises(ValueError, match="Too many"):
+        await reader.list_channels(GUILD, member)
+    assert (await reader.read_messages(ENG, owner, limit=1))["messages"]  # others unaffected

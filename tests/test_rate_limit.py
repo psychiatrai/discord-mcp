@@ -56,3 +56,9 @@ async def test_memory_limiter() -> None:
     await lim.hit("u")
     with pytest.raises(RateLimited):
         await lim.hit("u")
+
+
+async def test_read_counter_uses_its_own_collection() -> None:
+    db = FakeDynamo()
+    await DynamoDBRateLimiter("t", "us-east-1", 3, client=db, collection="read-rate").hit("700000000000000001")
+    assert db.calls[0]["Key"]["collection"]["S"] == "read-rate"

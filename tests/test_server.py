@@ -44,7 +44,7 @@ async def test_signed_in_member_can_read(mcp, monkeypatch) -> None:
     signed_in(monkeypatch, member_token)
     async with Client(mcp) as c:
         res = await c.call_tool("read_messages", {"channel_id": ENG, "limit": 2})
-    assert len(res.structured_content["result"]) == 2
+    assert len(res.structured_content["messages"]) == 2
 
 
 @pytest.mark.parametrize(

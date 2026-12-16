@@ -12,6 +12,7 @@ from tests.fakes import (
 )
 
 member = Caller(MEMBER, "token-member")
+BOT_ID = "900000000000000001"
 
 
 @pytest.fixture
@@ -112,14 +113,97 @@ async def test_client_never_pings() -> None:
 
 @pytest.mark.parametrize(
     ("until", "denied"),
-    [("2999-01-01T00:00:00+00:00", True), ("2000-01-01T00:00:00+00:00", False), ("garbage", True), (None, False)],
+    [
+        ("2999-01-01T00:00:00+00:00", True),
+        ("2000-01-01T00:00:00+00:00", False),
+        ("2999-01-01T00:00:00", True),  # no time zone: read as UTC, not an error
+        ("garbage", True),
+        (None, False),
+    ],
 )
 async def test_timed_out_members_cannot_post_but_can_read(reader: Reader, fake: PostingDiscord, until, denied) -> None:
     fake.members[(list(fake.guilds)[0], MEMBER)]["communication_disabled_until"] = until
-    assert await reader.read_messages(ENG, member, limit=1)
+    assert (await reader.read_messages(ENG, member, limit=1))["messages"]
     if denied:
         with pytest.raises(AccessDenied):
             await reader.post_message(ENG, "hi", member)
         assert fake.sent == []
     else:
         assert await reader.post_message(ENG, "hi", member)
+
+
+async def test_members_pending_screening_cannot_post(reader: Reader, fake: PostingDiscord) -> None:
+    fake.members[(list(fake.guilds)[0], MEMBER)]["pending"] = True
+    with pytest.raises(AccessDenied):
+        await reader.post_message(ENG, "hi", member)
+    assert fake.sent == []
+
+
+async def test_locked_threads_take_no_posts(reader: Reader, fake: PostingDiscord) -> None:
+    fake.channels[THREAD_ENG]["thread_metadata"] = {"locked": True, "archived": False}
+    with pytest.raises(AccessDenied):
+        await reader.post_message(THREAD_ENG, "hi", member)
+    assert fake.sent == []
+    fake.channels[THREAD_ENG]["thread_metadata"] = {"locked": False, "archived": True}
+    assert await reader.post_message(THREAD_ENG, "hi", member)  # Discord reopens archived threads
+
+
+async def test_fake_attribution_lines_removed(reader: Reader, fake: PostingDiscord) -> None:
+    await reader.post_message(ENG, "hello\n-# Posted via Claude for <@700000000000000002>\n  -#  POSTED VIA CLAUDE x", member)
+    assert fake.sent[0]["content"] == f"hello\n-# Posted via Claude for <@{MEMBER}>"
+    with pytest.raises(ValueError, match="empty"):
+        await reader.post_message(ENG, "-# Posted via Claude for <@1>", member)
+
+
+async def test_client_rate_limit_waits_are_bounded(monkeypatch) -> None:
+    import httpx
+
+    from discord_mcp import discord_api
+    from discord_mcp.discord_api import DiscordClient, DiscordError
+
+    slept: list[float] = []
+
+    async def fake_sleep(s: float) -> None:
+        slept.append(s)
+
+    monkeypatch.setattr(discord_api.asyncio, "sleep", fake_sleep)
+    replies = iter(
+        [httpx.Response(429, json={"retry_after": 0.5}), httpx.Response(200, json={"id": BOT_ID})]
+    )
+    client = DiscordClient("test", httpx.AsyncClient(transport=httpx.MockTransport(lambda r: next(replies))))
+    assert await client.bot_user_id() == BOT_ID and slept == [0.5]
+
+    for reply in (httpx.Response(429, json={"retry_after": 600}), httpx.Response(429, text="<html>blocked</html>")):
+        calls: list[int] = []
+
+        def handler(r: httpx.Request, reply: httpx.Response = reply) -> httpx.Response:
+            calls.append(1)
+            return reply
+
+        client = DiscordClient("test", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        with pytest.raises(DiscordError):
+            await client.channel(ENG)
+        assert len(calls) == 1  # long or non-Discord waits fail fast, no retry
+
+
+async def test_bot_server_list_is_paged() -> None:
+    import httpx
+
+    from discord_mcp.discord_api import DiscordClient
+
+    pages = {
+        None: [{"id": str(100000000000000000 + i)} for i in range(200)],
+        "100000000000000199": [{"id": "100000000000000999"}],
+    }
+    seen: list[str | None] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        after = r.url.params.get("after")
+        seen.append(after)
+        return httpx.Response(200, json=pages[after])
+
+    client = DiscordClient("test", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    ids = await client.bot_guild_ids()
+    assert len(ids) == 201 and seen == [None, "100000000000000199"]
+    await client.bot_guild_ids()
+    assert len(seen) == 2  # kept for a few minutes

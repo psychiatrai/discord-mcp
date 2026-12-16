@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Read-only Discord MCP server (Claude custom connector). Stores no message content.
+Description: Discord MCP server (Claude custom connector) for reading and opt-in posting. Stores no message content.
 
 Parameters:
   DiscordClientId:
@@ -10,15 +10,70 @@ Parameters:
     Type: String
     Default: ""
     Description: Public URL of this server without a trailing slash (the FunctionUrl output; set on the second deploy)
+  OperatorEmail:
+    Type: String
+    Default: ""
+    Description: Optional email that gets a notice when a server admin requests access (confirm the SNS email once).
   AllowedGuildIds:
     Type: String
     Default: ""
-    Description: Optional comma-separated Discord server IDs. Empty allows any server the bot is in.
+    Description: Optional comma-separated Discord server IDs for self-hosting. Empty means servers must be approved (Request access page).
+
+  OperatorUserIds:
+    Type: String
+    Default: ""
+    Description: Optional comma-separated Discord user IDs that may use the operator page (approvals, blocks and usage). Empty means no page.
+    AllowedPattern: "^([0-9]{15,21}(, *[0-9]{15,21})*)?$"
+  AdminBaseUrl:
+    Type: String
+    Default: ""
+    Description: Public URL of the operator page without a trailing slash (the AdminUrl output; set on the second deploy)
+  CustomDomain:
+    Type: String
+    Default: ""
+    Description: >-
+      Optional host name, such as connectors.example.com. The connector is then served through CloudFront at
+      https://HOST/discord and the operator page at https://HOST/discord/admin. BaseUrl and AdminBaseUrl are ignored.
+    AllowedPattern: "^([a-z0-9-]+(\\.[a-z0-9-]+)+)?$"
+  CertificateArn:
+    Type: String
+    Default: ""
+    Description: Needed with CustomDomain. An issued ACM certificate for that host, in us-east-1.
+    AllowedPattern: "^(arn:aws:acm:us-east-1:[0-9]{12}:certificate/[a-f0-9-]+)?$"
+
+Rules:
+  DomainNeedsCertificate:
+    RuleCondition: !Not [!Equals [!Ref CustomDomain, ""]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref CertificateArn, ""]]
+        AssertDescription: CustomDomain also needs CertificateArn.
+
+Conditions:
+  HasDomain: !Not [!Equals [!Ref CustomDomain, ""]]
+  HasAdminPage: !And
+    - !Not [!Equals [!Ref OperatorUserIds, ""]]
+    - !Equals [!Ref AllowedGuildIds, ""]  # with a fixed list, there is nothing to approve
+  NoAdminPage: !Not [!Condition HasAdminPage]
+  HasOperatorEmail: !Not [!Equals [!Ref OperatorEmail, ""]]
 
 Resources:
+  AccessRequestsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: discord-mcp-access-requests
+      KmsMasterKeyId: alias/aws/sns
+
+  AccessRequestsEmail:
+    Type: AWS::SNS::Subscription
+    Condition: HasOperatorEmail
+    Properties:
+      TopicArn: !Ref AccessRequestsTopic
+      Protocol: email
+      Endpoint: !Ref OperatorEmail
+
   OAuthTable:
     Type: AWS::DynamoDB::Table
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate  # a failed first deploy leaves no table behind
     UpdateReplacePolicy: Retain
     Properties:
       TableName: discord-mcp-oauth
@@ -50,19 +105,26 @@ Resources:
       Architectures: [arm64]
       MemorySize: 512
       Timeout: 60
-      ReservedConcurrentExecutions: 20  # caps cost and abuse
+      # No reserved concurrency: new accounts can't reserve any (AWS keeps 100 unreserved and a new
+      # account's total may be just 10). Signed-in people have read and post limits. The sign-in and
+      # Request access pages are open to anyone and have no cap, so watch the account's billing alerts.
       Layers:
         - !Sub arn:aws:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerArm64:30
       Environment:
         Variables:
           AWS_LAMBDA_EXEC_WRAPPER: /opt/bootstrap
           AWS_LWA_PORT: "8080"
-          AWS_LWA_READINESS_CHECK_PATH: /.well-known/oauth-authorization-server
+          AWS_LWA_READINESS_CHECK_PATH: /.well-known/oauth-authorization-server  # a 404 (with a path in the URL) also counts as ready
           DISCORD_CLIENT_ID: !Ref DiscordClientId
-          DISCORD_MCP_BASE_URL: !Ref BaseUrl
+          DISCORD_MCP_BASE_URL: !If [HasDomain, !Sub "https://${CustomDomain}/discord", !Ref BaseUrl]
           DISCORD_MCP_ALLOWED_GUILD_IDS: !Ref AllowedGuildIds
           DISCORD_MCP_TABLE: !Ref OAuthTable
           DISCORD_MCP_SECRET_ID: discord-mcp
+          DISCORD_MCP_REQUESTS_TOPIC_ARN: !Ref AccessRequestsTopic
+          DISCORD_MCP_ADMIN_BASE_URL: !If  # link in the email notice
+            - HasAdminPage
+            - !If [HasDomain, !Sub "https://${CustomDomain}/discord/admin", !Ref AdminBaseUrl]
+            - ""
           PYTHONPATH: /var/task
       FunctionUrlConfig:
         AuthType: NONE  # OAuth is enforced by the app; every MCP call needs a valid token
@@ -70,11 +132,12 @@ Resources:
         - Statement:
             - Effect: Allow
               Action: secretsmanager:GetSecretValue
-              Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:discord-mcp-*
+              Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:discord-mcp-??????
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
                 - dynamodb:PutItem
+                - dynamodb:UpdateItem
                 - dynamodb:DeleteItem
                 - dynamodb:Query
                 - dynamodb:BatchGetItem
@@ -82,7 +145,293 @@ Resources:
                 - dynamodb:DescribeTable
                 - dynamodb:DescribeTimeToLive
               Resource: !GetAtt OAuthTable.Arn
+            # The server itself can never approve servers or change blocks, even through a bug.
+            # Only the operator can, on the operator page (AdminFunction) or with scripts/approve_server.py.
+            - Effect: Deny
+              Action:
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:BatchWriteItem
+              Resource: !GetAtt OAuthTable.Arn
+              Condition:
+                ForAnyValue:StringEquals:
+                  dynamodb:LeadingKeys: [approved-server, blocked-user]
+            - Effect: Allow
+              Action: sns:Publish
+              Resource: !Ref AccessRequestsTopic
+
+  # The operator page (admin.py). A separate function, so approving stays out of the public server's reach.
+  # It can change only the lists of requests, approved servers and blocked people, never sign-in records, and
+  # count usage from the public server's logs.
+  AdminLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: HasAdminPage
+    Properties:
+      LogGroupName: /aws/lambda/discord-mcp-admin
+      RetentionInDays: 30
+
+  # Signs the operator page's sessions. AWS makes it up; the public server's role can't read it.
+  AdminSessionKey:
+    Type: AWS::SecretsManager::Secret
+    Condition: HasAdminPage
+    Properties:
+      Description: Signs sessions on the Discord connector operator page
+      GenerateSecretString: { PasswordLength: 64, ExcludePunctuation: true }
+
+  AdminFunction:
+    Type: AWS::Serverless::Function
+    Condition: HasAdminPage
+    DependsOn: AdminLogGroup
+    Properties:
+      FunctionName: discord-mcp-admin
+      CodeUri: build/
+      Handler: run-admin.sh
+      Runtime: python3.13
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 30
+      Layers:
+        - !Sub arn:aws:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerArm64:30
+      Environment:
+        Variables:
+          AWS_LAMBDA_EXEC_WRAPPER: /opt/bootstrap
+          AWS_LWA_PORT: "8080"
+          DISCORD_CLIENT_ID: !Ref DiscordClientId
+          DISCORD_MCP_ADMIN_BASE_URL: !If [HasDomain, !Sub "https://${CustomDomain}/discord/admin", !Ref AdminBaseUrl]
+          DISCORD_MCP_OPERATOR_USER_IDS: !Ref OperatorUserIds
+          DISCORD_MCP_TABLE: !Ref OAuthTable
+          DISCORD_MCP_SECRET_ID: discord-mcp
+          DISCORD_MCP_ADMIN_KEY_SECRET_ID: !Ref AdminSessionKey
+          DISCORD_MCP_USAGE_LOG_GROUP: !Ref LogGroup
+          PYTHONPATH: /var/task
+      FunctionUrlConfig:
+        AuthType: NONE  # the page checks the Discord sign-in against OperatorUserIds
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource:
+                - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:discord-mcp-??????
+                - !Ref AdminSessionKey
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !GetAtt OAuthTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [approved-server, server-request, blocked-user]
+                "Null":
+                  dynamodb:LeadingKeys: "false"
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt OAuthTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [approved-server, blocked-user]
+                "Null":
+                  dynamodb:LeadingKeys: "false"
+            - Effect: Allow
+              Action: dynamodb:DeleteItem
+              Resource: !GetAtt OAuthTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [server-request, approved-server, blocked-user]
+                "Null":
+                  dynamodb:LeadingKeys: "false"
+            - Effect: Allow
+              Action: logs:StartQuery
+              Resource: !GetAtt LogGroup.Arn
+            - Effect: Allow
+              Action: logs:GetQueryResults  # AWS has no per-log-group limit for this one
+              Resource: "*"
+
+  # Optional: our own host name in front of both functions. The host may carry other connectors later, and
+  # sits beside other sites on the same domain, so only this connector's paths and cookies get through.
+  # No access logs: the sign-in callback URLs hold one-time codes. Nothing is cached.
+  # Both functions still check every sign-in themselves. CloudFront can't sign requests to them (origin
+  # access control), because that needs a hash of each POST body, which Claude and browsers don't send.
+  EdgeFunction:
+    Type: AWS::CloudFront::Function
+    Condition: HasDomain
+    Properties:
+      Name: discord-mcp-edge
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Only the connector's own paths and cookies
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        var DISCOVERY = /^\/\.well-known\/(oauth-protected-resource\/discord\/mcp|(oauth-authorization-server|openid-configuration)\/discord)$/;
+
+        // No real path has these. CloudFront tidies a path to choose where to send it but passes on the original,
+        // so allowing them could mix up the operator page's and the public server's cookies.
+        var ODD = /%|\/\/|\/\.\.?(\/|$)/;
+
+        function handler(event) {
+          var request = event.request;
+          if (ODD.test(request.uri)) return { statusCode: 404, statusDescription: 'Not Found' };
+          if (request.uri.endsWith('/')) request.uri = request.uri.slice(0, -1);
+          var uri = request.uri;
+          if (!uri.startsWith('/discord/') && !DISCOVERY.test(uri)) {
+            return { statusCode: 404, statusDescription: 'Not Found' };
+          }
+          // Cookies set for the whole domain by other sites never reach the connector, and the operator
+          // page's cookie never reaches the public server.
+          var operatorPage = uri === '/discord/admin' || uri.startsWith('/discord/admin/');
+          Object.keys(request.cookies).forEach(function (name) {
+            var ours = operatorPage ? name === '__Host-admin' : name === 'ra_state' || name.startsWith('__Host-MCP_');
+            if (!ours) delete request.cookies[name];
+          });
+          return request;
+        }
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Condition: HasDomain
+    Metadata:
+      cfn-lint: { config: { ignore_checks: [W1030] } }  # CertificateArn's empty default is never used here
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: Claude connector for Discord
+        Aliases: [!Ref CustomDomain]
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        ViewerCertificate:
+          AcmCertificateArn: !Ref CertificateArn
+          MinimumProtocolVersion: TLSv1.2_2021
+          SslSupportMethod: sni-only
+        Origins:
+          - Id: server
+            DomainName: !Select [2, !Split ["/", !GetAtt FunctionUrl.FunctionUrl]]
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+              OriginReadTimeout: 60
+          - !If
+            - HasAdminPage
+            - Id: operator-page
+              DomainName: !Select [2, !Split ["/", !GetAtt AdminFunctionUrl.FunctionUrl]]
+              CustomOriginConfig:
+                OriginProtocolPolicy: https-only
+                OriginSSLProtocols: [TLSv1.2]
+                OriginReadTimeout: 60
+            - !Ref AWS::NoValue
+        DefaultCacheBehavior:
+          TargetOriginId: server
+          ViewerProtocolPolicy: https-only
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad  # Managed-CachingDisabled
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
+          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03  # Managed-SecurityHeadersPolicy
+          FunctionAssociations:
+            - { EventType: viewer-request, FunctionARN: !GetAtt EdgeFunction.FunctionARN }
+        CacheBehaviors:
+          - !If
+            - HasAdminPage
+            - PathPattern: /discord/admin*
+              TargetOriginId: operator-page
+              ViewerProtocolPolicy: https-only
+              AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+              ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+              FunctionAssociations:
+                - { EventType: viewer-request, FunctionARN: !GetAtt EdgeFunction.FunctionARN }
+            - !Ref AWS::NoValue
+
+  # Once a day the bot leaves servers that weren't approved within 7 days of adding it (cleanup.py).
+  # A separate function with no URL, so nobody outside can trigger it.
+  CleanupLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/discord-mcp-cleanup
+      RetentionInDays: 30
+
+  CleanupFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: CleanupLogGroup
+    Properties:
+      FunctionName: discord-mcp-cleanup
+      CodeUri: build/
+      Handler: discord_mcp.cleanup.handler
+      Runtime: python3.13
+      Architectures: [arm64]
+      MemorySize: 256
+      Timeout: 300
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0  # a failed run waits for the next day, so the per-run cap holds
+      Environment:
+        Variables:
+          DISCORD_MCP_ALLOWED_GUILD_IDS: !Ref AllowedGuildIds
+          DISCORD_MCP_TABLE: !Ref OAuthTable
+          DISCORD_MCP_SECRET_ID: discord-mcp
+      Events:
+        Daily:
+          Type: ScheduleV2
+          Properties:
+            # A fixed time, not rate(1 day): that also runs the moment the stack is created, before
+            # any server can be approved.
+            ScheduleExpression: cron(0 5 * * ? *)  # 05:00 UTC
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:discord-mcp-??????
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt OAuthTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [approved-server]
+                "Null":
+                  dynamodb:LeadingKeys: "false"  # ForAllValues alone also passes when the key is missing
+
+  # Only without the operator page, which shows the same figures.
+  # Usage totals for the operator: counts by tool and by server ID, active people per server.
+  # Built from the counts each call writes; no message content or server name is ever logged.
+  UsageDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Condition: NoAdminPage
+    Properties:
+      DashboardName: discord-mcp-usage
+      DashboardBody: !Sub |
+        {
+          "start": "-P7D",
+          "widgets": [
+            {"type": "log", "x": 0, "y": 0, "width": 24, "height": 8, "properties": {
+              "title": "Servers using the connector (calls, people, denied, errors)",
+              "region": "${AWS::Region}", "view": "table",
+              "query": "SOURCE '${LogGroup}' | filter event = 'tool_call' and ispresent(ServerId) | stats count(*) as calls, count_distinct(user) as people, sum(Outcome = 'denied') as denied, sum(Outcome = 'error') as errors, max(@timestamp) as last_used by ServerId | sort calls desc"}},
+            {"type": "log", "x": 0, "y": 8, "width": 12, "height": 6, "properties": {
+              "title": "Daily totals",
+              "region": "${AWS::Region}", "view": "table",
+              "query": "SOURCE '${LogGroup}' | filter event = 'tool_call' | stats count(*) as calls, count_distinct(user) as people, count_distinct(ServerId) as servers by bin(1d) as day | sort day desc"}},
+            {"type": "log", "x": 12, "y": 8, "width": 12, "height": 6, "properties": {
+              "title": "Calls per server and tool",
+              "region": "${AWS::Region}", "view": "table",
+              "query": "SOURCE '${LogGroup}' | filter event = 'tool_call' and ispresent(ServerId) | stats count(*) as calls by ServerId, Tool | sort calls desc"}},
+            {"type": "log", "x": 0, "y": 14, "width": 12, "height": 6, "properties": {
+              "title": "Calls by tool and outcome",
+              "region": "${AWS::Region}", "view": "table",
+              "query": "SOURCE '${LogGroup}' | filter event = 'tool_call' | stats count(*) as calls by Tool, Outcome | sort calls desc"}},
+            {"type": "log", "x": 12, "y": 14, "width": 12, "height": 6, "properties": {
+              "title": "Calls per server and day",
+              "region": "${AWS::Region}", "view": "table",
+              "query": "SOURCE '${LogGroup}' | filter event = 'tool_call' and ispresent(ServerId) | stats count(*) as calls, count_distinct(user) as people by bin(1d) as day, ServerId | sort day desc"}}
+          ]
+        }
 
 Outputs:
   FunctionUrl:
     Value: !GetAtt FunctionUrl.FunctionUrl
+  AdminUrl:
+    Condition: HasAdminPage
+    Value: !If [HasDomain, !Sub "https://${CustomDomain}/discord/admin", !GetAtt AdminFunctionUrl.FunctionUrl]
+  ConnectorUrl:
+    Condition: HasDomain
+    Description: The URL to add in Claude
+    Value: !Sub "https://${CustomDomain}/discord/mcp"
+  DomainTarget:
+    Condition: HasDomain
+    Description: Point a CNAME record for CustomDomain at this name
+    Value: !GetAtt Distribution.DomainName

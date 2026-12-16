@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from discord_mcp.approvals import StaticApprovals
 from discord_mcp.discord_api import NotFound
 from discord_mcp.permissions import READ, VIEW_CHANNEL
 
@@ -32,6 +33,12 @@ PRIVATE_THREAD = "300000000000000002"
 THREAD_CLINICAL = "300000000000000003"
 DM = "400000000000000001"
 
+
+def approved() -> StaticApprovals:
+    """Both servers the bot is in are approved; NO_BOT_GUILD isn't."""
+    return StaticApprovals({GUILD, OTHER_GUILD})
+
+
 USER_TOKENS = {"token-member": MEMBER, "token-guest": GUEST, "token-outsider": OUTSIDER}
 
 
@@ -54,14 +61,14 @@ class FakeDiscord:
             GUILD: {
                 "id": GUILD,
                 "owner_id": OWNER,
-                "name": "Acme",
+                "name": "Acme", "nsfw_level": 0,
                 "roles": [
                     {"id": GUILD, "permissions": str(READ)},
                     {"id": ROLE_ENG, "permissions": "0"},
                     {"id": ROLE_BOT, "permissions": "0"},
                 ],
             },
-            OTHER_GUILD: {"id": OTHER_GUILD, "owner_id": OWNER, "name": "Other", "roles": [{"id": OTHER_GUILD, "permissions": str(READ)}]},
+            OTHER_GUILD: {"id": OTHER_GUILD, "owner_id": OWNER, "name": "Other", "nsfw_level": 0, "roles": [{"id": OTHER_GUILD, "permissions": str(READ)}]},
         }
         self.members = {
             (GUILD, MEMBER): {"roles": [ROLE_ENG]},
@@ -98,6 +105,7 @@ class FakeDiscord:
         }
         self.history = [msg(i, f"message {i} deploy" if i % 2 else f"message {i}") for i in range(250, 0, -1)]
         self.content_reads: list[str] = []
+        self.guild_calls: list[str] = []
 
     def _bot_sees(self, channel_id: str) -> bool:
         ch = self.channels[channel_id]
@@ -121,7 +129,11 @@ class FakeDiscord:
     async def bot_user_id(self) -> str:
         return BOT
 
+    async def bot_guild_ids(self) -> frozenset[str]:
+        return frozenset(g for (g, u) in self.members if u == BOT)
+
     async def guild(self, guild_id: str) -> dict[str, Any]:
+        self.guild_calls.append(guild_id)
         if guild_id not in self.guilds:
             raise NotFound("x")
         return self.guilds[guild_id]
@@ -160,3 +172,35 @@ class FakeDiscord:
 
     async def archived_public_threads(self, channel_id: str):
         return []
+
+
+class PostingDiscord(FakeDiscord):
+    """Adds Send Messages for the eng role and the bot in #engineering, and records posts."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        from discord_mcp.permissions import SEND_MESSAGES, SEND_MESSAGES_IN_THREADS
+
+        send = READ | SEND_MESSAGES | SEND_MESSAGES_IN_THREADS
+        self.channels[ENG]["permission_overwrites"] = [
+            ow(GUILD, 0, deny=VIEW_CHANNEL), ow(ROLE_ENG, 0, allow=send), ow(ROLE_BOT, 0, allow=send),
+            ow(BANNED_MEMBER, 1, deny=VIEW_CHANNEL),
+        ]
+        self.forum = "200000000000000007"
+        self.channels[self.forum] = {"id": self.forum, "type": 15, "guild_id": GUILD, "name": "ideas",
+                                     "permission_overwrites": [ow(ROLE_ENG, 0, allow=send), ow(ROLE_BOT, 0, allow=send)]}
+        self.sent: list[dict[str, Any]] = []
+
+    def _bot_can_send(self, channel_id: str) -> bool:
+        ch = self.channels[channel_id]
+        if ch.get("type") in (11, 12):
+            ch = self.channels[ch["parent_id"]]
+        return ch["id"] in (ENG, self.forum)  # admin granted Send Messages only here
+
+    async def send_message(
+        self, channel_id: str, content: str, reply_to: str | None = None, *, suppress_embeds: bool = False
+    ) -> dict[str, Any]:
+        if channel_id not in self.channels or not self._bot_sees(channel_id) or not self._bot_can_send(channel_id):
+            raise NotFound("x")
+        self.sent.append({"channel_id": channel_id, "content": content, "reply_to": reply_to, "suppress_embeds": suppress_embeds})
+        return {"id": "510000000000000001"}

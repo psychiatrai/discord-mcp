@@ -14,7 +14,7 @@ from typing import Any
 
 DAYS = 30  # how long the logs are kept
 DAILY_ROWS = 7
-WAIT_SECONDS = 10.0
+WAIT_SECONDS = 6.0  # the page also shows approvals, so don't hold it up for long
 CACHE_SECONDS = 60.0
 
 _COUNTS = (
@@ -69,14 +69,16 @@ class UsageReport:
     def __init__(self, log_group: str, region: str, client: Any = None) -> None:
         if client is None:
             import boto3
+            from botocore.config import Config
 
-            client = boto3.client("logs", region_name=region)
+            quick = Config(connect_timeout=2, read_timeout=4, retries={"total_max_attempts": 2})
+            client = boto3.client("logs", region_name=region, config=quick)
         self._client = client
         self._log_group = log_group
         self._cached: tuple[float, Report] | None = None
 
     async def get(self) -> Report:
-        if self._cached and time.monotonic() - self._cached[0] < CACHE_SECONDS:
+        if self._cached and 0 <= time.time() - self._cached[0] < CACHE_SECONDS:
             return self._cached[1]
         now = datetime.datetime.now(datetime.UTC)
         names = list(QUERIES)
@@ -90,7 +92,7 @@ class UsageReport:
             tools=[_row(f, "Tool") for f in results["tools"]],
             days=[seen.get(d) or Row(d) for d in dates],  # quiet days show as 0
         )
-        self._cached = (time.monotonic(), report)
+        self._cached = (time.time(), report)
         return report
 
     async def _run(self, name: str, now: datetime.datetime) -> list[dict[str, str]]:

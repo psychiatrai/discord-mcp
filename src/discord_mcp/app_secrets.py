@@ -33,16 +33,32 @@ def parse(raw: str) -> Secrets:
     return Secrets(**values)
 
 
-def load() -> Secrets:
-    """Read the secret at runtime with the Lambda role's own permissions."""
+def _read(secret_id: str) -> str:
+    """Read a secret at runtime with the Lambda role's own permissions."""
     import boto3
 
     client = boto3.client("secretsmanager", region_name=config.AWS_REGION)
-    response = client.get_secret_value(SecretId=config.SECRET_ID)
-    return parse(response["SecretString"])
+    response = client.get_secret_value(SecretId=secret_id)
+    return str(response["SecretString"])
+
+
+def load() -> Secrets:
+    return parse(_read(config.SECRET_ID))
 
 
 def load_or_env() -> Secrets:
     # Local runs may inject the JSON through the environment (e.g. via asm-exec).
     local = os.environ.get("DISCORD_MCP_SECRETS_JSON")
     return parse(local) if local else load()
+
+
+def load_admin_key() -> str:
+    """The operator page's own signing key. AWS makes it at deploy time, and only that page's role can read it."""
+    key = os.environ.get("DISCORD_MCP_ADMIN_SIGNING_KEY")  # local runs
+    if not key:
+        if not config.ADMIN_KEY_SECRET_ID:
+            raise RuntimeError("DISCORD_MCP_ADMIN_KEY_SECRET_ID must be set")
+        key = _read(config.ADMIN_KEY_SECRET_ID)
+    if len(key) < 32:
+        raise ValueError("the operator page's signing key is too short")
+    return key

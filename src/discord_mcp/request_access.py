@@ -199,7 +199,7 @@ class RequestAccess:
             token = await self._exchange(code)
             user_id, guilds = await self._me(token)
             del token  # used once, never stored
-        except (httpx.HTTPError, ValueError, KeyError):
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
             log.info("request-access sign-in failed")
             return self._error("Discord sign-in didn't work. Please try again.", 502)
 
@@ -230,6 +230,9 @@ class RequestAccess:
         )
         body = (
             "<h1>Choose a server</h1>"
+            "<p><strong>Before you invite the bot:</strong> it can read every channel that everyone in your server "
+            "can read. To keep it out of a channel, deny it View Channel there. It can post only in channels where you "
+            "give the bot itself Send Messages.</p>"
             f'<form method="post" action="{self._path}">'
             f'<input type="hidden" name="session" value="{html.escape(session)}">'
             f"<fieldset><legend>Servers you manage</legend>{''.join(rows)}</fieldset>"
@@ -254,6 +257,9 @@ class RequestAccess:
         user_id = str(session.get("u"))
         if await self._blocked(user_id):
             return self._error(BLOCKED, 403)
+        # Fresh, not from memory: it may have been approved a moment ago.
+        self._store.forget(COLLECTION, gid)
+        self._store.forget(REQUESTS, gid)
         status = await self._status(gid)
         if status == "not requested":
             try:
@@ -262,7 +268,7 @@ class RequestAccess:
                 return self._error("You've sent several requests today. Please try again tomorrow.", 429)
             await self._add_request(gid, names.get(gid, ""))
             try:
-                self._notify(gid)
+                await asyncio.to_thread(self._notify, gid)
             except Exception:  # the request is saved; a missed notice shows up in list-requests
                 log.warning("request-access notify failed server=%s", gid)
             log.info("request-access requested server=%s user=%s", gid, user_id)

@@ -25,7 +25,7 @@ POST = VIEW_CHANNEL | SEND_MESSAGES
 POST_IN_THREAD = VIEW_CHANNEL | SEND_MESSAGES_IN_THREADS
 
 
-def _int(value: Any) -> int:
+def to_int(value: Any) -> int:
     try:
         return int(value)
     except (TypeError, ValueError):
@@ -48,31 +48,31 @@ def channel_permissions(
     if owner_id is not None and user_id == owner_id:
         return ALL
     member_roles = set(member_role_ids)
-    perms = _int(roles.get(guild_id))
+    perms = to_int(roles.get(guild_id))
     for role_id in member_roles:
-        perms |= _int(roles.get(role_id))
+        perms |= to_int(roles.get(role_id))
     if perms & ADMINISTRATOR:
         return ALL
 
     by_id = {str(o.get("id")): o for o in overwrites}
     everyone = by_id.get(guild_id)
     if everyone:
-        perms &= ~_int(everyone.get("deny"))
-        perms |= _int(everyone.get("allow"))
+        perms &= ~to_int(everyone.get("deny"))
+        perms |= to_int(everyone.get("allow"))
 
     deny = allow = 0
     for role_id in member_roles:
         o = by_id.get(role_id)
         if o and o.get("type") == 0:
-            deny |= _int(o.get("deny"))
-            allow |= _int(o.get("allow"))
+            deny |= to_int(o.get("deny"))
+            allow |= to_int(o.get("allow"))
     perms &= ~deny
     perms |= allow
 
     member = by_id.get(user_id)
     if member and member.get("type") == 1:
-        perms &= ~_int(member.get("deny"))
-        perms |= _int(member.get("allow"))
+        perms &= ~to_int(member.get("deny"))
+        perms |= to_int(member.get("allow"))
     return perms
 
 

@@ -78,7 +78,7 @@ async def test_unapproved_servers_get_nothing(fake: FakeDiscord) -> None:
     assert fake.content_reads == []
 
 
-@pytest.mark.parametrize("bad", ["", "abc", "../1", "1" * 40, "123 OR 1", "-200000000000000001"])
+@pytest.mark.parametrize("bad", ["", "abc", "../1", "1" * 40, "123 OR 1", "-200000000000000001", "\u0662" * 18])
 async def test_rejects_malformed_ids(reader: Reader, fake: FakeDiscord, bad: str) -> None:
     with pytest.raises(AccessDenied):
         await reader.read_messages(bad, member)
@@ -205,3 +205,21 @@ async def test_embed_text_counts_towards_the_result_cap(fake: FakeDiscord) -> No
     reader = Reader(fake, approved(), max_result_chars=1000)  # type: ignore[arg-type]
     out = await reader.read_messages(ENG, member)
     assert out["more"] is True and 0 < len(out["messages"]) < 4
+
+
+async def test_forwards_are_marked_and_only_replies_point_to_a_message(reader: Reader, fake: FakeDiscord) -> None:
+    ref = {"message_id": "500000000000000001", "channel_id": ENG}
+    fake.history = [
+        {"id": "500000000000000003", "content": "", "message_reference": {**ref, "type": 1}},
+        {"id": "500000000000000002", "content": "yes", "message_reference": {**ref, "type": 0}},
+    ]
+    reply, forward = (await reader.read_messages(ENG, member))["messages"]
+    assert reply["reply_to"] == "500000000000000001" and "forwarded" not in reply
+    assert forward["forwarded"] is True and "reply_to" not in forward
+
+
+async def test_threads_under_unsupported_channels_denied(reader: Reader, fake: FakeDiscord) -> None:
+    fake.channels[THREAD_ENG]["parent_id"] = VOICE
+    with pytest.raises(AccessDenied):
+        await reader.read_messages(THREAD_ENG, member)
+    assert fake.content_reads == []

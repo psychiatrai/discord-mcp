@@ -112,3 +112,18 @@ def test_handler_logs_ids_and_counts_on_lambda(monkeypatch: pytest.MonkeyPatch, 
         f"cleanup left server={OLD}",
         "cleanup done servers=1 approved=0 waiting=0 left=1 skipped=0",
     ]
+
+
+def test_handler_uses_the_approval_table_when_no_servers_are_listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from discord_mcp.approvals import COLLECTION, DynamoDBApprovals
+    from tests.test_access_controls import FakeTable
+
+    table = FakeTable()
+    DynamoDBApprovals("t", "us-east-1", client=table).add(COLLECTION, APPROVED, "2026-12-16")
+    old = datetime.now(UTC) - timedelta(days=8)
+    bot = FakeBot({APPROVED: old, OLD: old})
+    monkeypatch.setattr(config, "ALLOWED_GUILD_IDS", frozenset())
+    monkeypatch.setattr(app_secrets, "load_or_env", lambda: app_secrets.Secrets("t", "c", "j", "s"))
+    monkeypatch.setattr("discord_mcp.discord_api.DiscordClient", lambda token: bot)
+    monkeypatch.setattr("boto3.client", lambda *a, **k: table)
+    assert cleanup.handler({}, None)["approved"] == 1 and bot.left == [OLD]

@@ -8,8 +8,8 @@ A person can read (or post in) a channel only when all of these hold:
 - the person is a member of that server and can see the channel and read its history
   (or send messages there, for posting), computed from Discord's own roles and
   permission overwrites at the time of the call.
-Posting also needs the bot to have Send Messages there, which Discord enforces; server
-admins opt in per channel by granting it. People under a Discord timeout, people who
+Posting also needs an admin to have given the bot itself (its role or the bot) Send Messages. What
+@everyone may do doesn't count, so posting is off until someone turns it on. People under a Discord timeout, people who
 haven't passed the server's membership screening, and locked threads can't take posts.
 Private threads are never readable. Nothing is cached or stored, apart from per-minute
 counters of how many calls each person made.
@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import unicodedata
 from collections.abc import Iterable
 from contextvars import ContextVar
@@ -30,7 +31,8 @@ from typing import Any
 from discord_mcp.approvals import Approvals
 from discord_mcp.discord_api import DiscordClient, NotFound, PostUnconfirmed, RateLimitedByDiscord, Rejected
 from discord_mcp.permissions import (
-    BYPASS_SLOWMODE, EMBED_LINKS, POST, POST_IN_THREAD, READ, READ_MESSAGE_HISTORY, can_read, channel_permissions, has,
+    BYPASS_SLOWMODE, EMBED_LINKS, POST, POST_IN_THREAD, READ, READ_MESSAGE_HISTORY, SEND_MESSAGES,
+    SEND_MESSAGES_IN_THREADS, can_read, channel_permissions, has, to_int,
 )
 from discord_mcp.rate_limit import (
     MemoryRateLimiter, MemorySlowMode, RateLimited, RateLimiter, SlowMode, SlowModeActive,
@@ -46,12 +48,17 @@ MAX_POST_CHARS = 2000
 # Discord adds later. Discord gives bots no reason (gore, gambling and so on) for a server or channel, only this
 # level and each channel's nsfw flag.
 ALLOWED_SERVER_LEVELS = {0, 2}
-# Attachment and embed flags set by Discord's content scanning: explicit, gore.
-FLAGGED_MEDIA = 1 << 4 | 1 << 6
+# Attachment and embed flags set by Discord's content scanning: explicit, gore, self-harm.
+FLAGGED_MEDIA = 1 << 4 | 1 << 6 | 1 << 7
 
 # The ID of the server the current tool call touched, for per-server usage totals.
 current_server: ContextVar[str | None] = ContextVar("current_server", default=None)
 ATTRIBUTION = "-# Posted via Claude for"
+SENDING = SEND_MESSAGES | SEND_MESSAGES_IN_THREADS
+POSTING_OFF = (
+    "Posting through Claude isn't turned on in this channel. A server admin can turn it on by giving the bot "
+    "Send Messages (and Send Messages in Threads) there."
+)
 
 
 @dataclass(frozen=True)
@@ -88,14 +95,20 @@ _LOOKALIKES = str.maketrans(
         "а": "a", "α": "a", "с": "c", "ϲ": "c", "ԁ": "d", "е": "e", "ε": "e", "і": "i", "ι": "i",
         "ӏ": "i", "l": "i", "1": "i", "|": "i", "ο": "o", "о": "o", "0": "o", "р": "p", "ρ": "p",
         "ѕ": "s", "τ": "t", "т": "t", "υ": "u", "ս": "u", "ν": "v", "ѵ": "v",
+        "ᴀ": "a", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ɪ": "i", "ʟ": "i", "ᴏ": "o", "ᴘ": "p", "ꜱ": "s", "ᴛ": "t",
+        "ᴜ": "u", "ᴠ": "v", "ꓑ": "p", "ꓳ": "o", "ꓢ": "s", "ꓔ": "t", "ꓰ": "e", "ꓓ": "d", "ꓦ": "v", "ꓲ": "i",
+        "ꓮ": "a", "ꓚ": "c", "ꓡ": "i", "ꓴ": "u",
     }
 )
+_INVISIBLE_LETTERS = dict.fromkeys(map(ord, "\u115f\u1160\u3164\uffa0"))  # blank, but Python counts them as letters
+_LIST_NUMBER = re.compile(r"^[\W_]*\d+[.)]\s")  # "1. " at the start of a line
 
 
 def _skeleton(text: str) -> str:
     """Letters only, folded so that spacing, markdown, accents, invisible characters and common
     lookalike letters all compare equal."""
-    plain = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text).casefold())
+    plain = unicodedata.normalize("NFKC", text.translate(_INVISIBLE_LETTERS))
+    plain = unicodedata.normalize("NFKD", _LIST_NUMBER.sub("", plain).casefold())
     plain = "".join(c for c in plain if not unicodedata.combining(c)).translate(_LOOKALIKES)
     return "".join(c for c in plain if c.isalnum())
 
@@ -117,7 +130,7 @@ def _dicts(value: Any) -> list[dict[str, Any]]:
 
 
 def _unflagged(value: Any) -> list[dict[str, Any]]:
-    """Attachments or embeds, without those Discord's content scanning marked as explicit or gore."""
+    """Attachments or embeds, without those Discord's content scanning marked as explicit, gore or self-harm."""
     return [v for v in _dicts(value) if not (isinstance(v.get("flags"), int) and v["flags"] & FLAGGED_MEDIA)]
 
 
@@ -138,7 +151,7 @@ def _embed_text(msg: dict[str, Any]) -> str:
 
 
 def snowflake(value: str) -> str:
-    if not value.isdigit() or not 15 <= len(value) <= 21:
+    if not (value.isascii() and value.isdigit()) or not 15 <= len(value) <= 21:
         raise AccessDenied()
     return value
 
@@ -265,7 +278,7 @@ class Reader:
         else:
             raise AccessDenied()  # private threads, voice, categories, unknown types
 
-        if base.get("guild_id") != guild_id:
+        if base.get("guild_id") != guild_id or base.get("type") not in READABLE_TYPES:
             raise AccessDenied()
         if channel.get("nsfw") or base.get("nsfw"):
             raise AccessDenied()  # age-restricted channels are never read or posted in
@@ -288,7 +301,29 @@ class Reader:
         if not has(perms, needed):
             log.info("denied user=%s channel=%s reason=permissions", caller.user_id, channel_id)
             raise AccessDenied()
+        if post and not await self._bot_may_post(guild, base, needed):
+            log.info("denied user=%s channel=%s reason=posting_off", caller.user_id, channel_id)
+            raise ValueError(POSTING_OFF)  # only said to someone who may post here themselves
         return channel, perms
+
+    async def _bot_may_post(self, guild: dict[str, Any], channel: dict[str, Any], needed: int) -> bool:
+        """True if an admin gave the bot itself permission to send here. A bot also gets whatever @everyone
+        may do, which on most servers includes sending, so that part is left out."""
+        guild_id = str(guild.get("id"))
+        sending = needed & SENDING
+        try:
+            bot_id = await self._client.bot_user_id()
+            bot = await self._client.member(guild_id, bot_id)
+        except (NotFound, Rejected):
+            return False
+
+        def without(item: dict[str, Any], key: str) -> dict[str, Any]:
+            return {**item, key: to_int(item.get(key)) & ~sending} if str(item.get("id")) == guild_id else item
+
+        roles = [without(r, "permissions") for r in guild.get("roles") or []]
+        overwrites = [without(o, "allow") for o in channel.get("permission_overwrites") or []]
+        perms = self._perms({**guild, "roles": roles}, bot, bot_id, {**channel, "permission_overwrites": overwrites})
+        return has(perms, needed)
 
     def _format(self, msg: dict[str, Any]) -> dict[str, Any]:
         author = msg.get("author") or {}
@@ -305,7 +340,9 @@ class Reader:
         if msg.get("edited_timestamp"):
             out["edited"] = msg["edited_timestamp"]
         ref = msg.get("message_reference") or {}
-        if ref.get("message_id"):
+        if ref.get("type") == 1:
+            out["forwarded"] = True  # its text came from another channel, so it isn't read here
+        elif ref.get("message_id"):
             out["reply_to"] = ref["message_id"]
         thread = msg.get("thread") or {}
         if thread.get("id") and thread.get("type") in PUBLIC_THREAD_TYPES:

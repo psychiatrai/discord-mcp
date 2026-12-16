@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import json
+import logging
+import time
 from contextlib import redirect_stdout
 from types import SimpleNamespace
 from typing import Any
@@ -15,7 +17,7 @@ from fastmcp.exceptions import ToolError
 from discord_mcp import server, usage
 from discord_mcp.approvals import BLOCKED_USERS, COLLECTION, DynamoDBApprovals, StaticApprovals
 from discord_mcp.reader import AccessDenied, Caller, Reader
-from tests.fakes import ENG, GENERAL, GUILD, MEMBER, OTHER_GUILD, THREAD_ENG, FakeDiscord, approved
+from tests.fakes import ENG, GENERAL, GUILD, MEMBER, OTHER_GUILD, THREAD_ENG, FakeDiscord, PostingDiscord, approved
 
 member = Caller(MEMBER, "token-member")
 
@@ -82,7 +84,7 @@ async def test_ordinary_servers_allowed(fake_discord: FakeDiscord, level: int) -
     assert (await reader.read_messages(GENERAL, member))["messages"]
 
 
-@pytest.mark.parametrize("flag", [1 << 4, 1 << 6])  # explicit, gore
+@pytest.mark.parametrize("flag", [1 << 4, 1 << 6, 1 << 7])  # explicit, gore, self-harm
 async def test_media_flagged_by_discord_is_left_out(fake_discord: FakeDiscord, flag: int) -> None:
     reader = Reader(fake_discord, approved())  # type: ignore[arg-type]
     fake_discord.history = [{
@@ -160,7 +162,7 @@ class FakeTable:
         return {"Items": [v for (col, _), v in self.items.items() if col == c]}
 
 
-async def test_dynamodb_store_and_script() -> None:
+async def test_dynamodb_store_and_script(monkeypatch: pytest.MonkeyPatch) -> None:
     from scripts.approve_server import main
 
     table = FakeTable()
@@ -174,6 +176,11 @@ async def test_dynamodb_store_and_script() -> None:
     gets = table.gets
     assert await store.is_approved(GUILD)
     assert table.gets == gets  # cached for a minute
+    clock = time.time()
+    monkeypatch.setattr("discord_mcp.approvals.time.time", lambda: clock + 61)  # the wall clock, even if Lambda was frozen
+    assert await store.is_approved(GUILD) and table.gets == gets + 1
+    monkeypatch.setattr("discord_mcp.approvals.time.time", lambda: clock - 5)  # a clock set back never keeps old answers
+    assert await store.is_approved(GUILD) and table.gets == gets + 2
     main(["revoke", GUILD], store)
     assert store.list_ids(COLLECTION) == []
     with pytest.raises(SystemExit):
@@ -183,3 +190,37 @@ async def test_dynamodb_store_and_script() -> None:
 @pytest.fixture
 def fake_discord() -> FakeDiscord:
     return FakeDiscord()
+
+
+def test_lists_are_read_fresh_and_across_pages() -> None:
+    pages = [{"Items": [{"key": {"S": GUILD}}], "LastEvaluatedKey": {"k": {"S": "1"}}}, {"Items": [{"key": {"S": OTHER_GUILD}}]}]
+    asked: list[dict[str, Any]] = []
+
+    class Paged:
+        def query(self, **kw: Any) -> dict[str, Any]:
+            asked.append(kw)
+            return pages[len(asked) - 1]
+
+    assert DynamoDBApprovals("t", "us-east-1", client=Paged()).list_ids(COLLECTION) == [GUILD, OTHER_GUILD]
+    assert all(kw["ConsistentRead"] for kw in asked) and asked[1]["ExclusiveStartKey"] == {"k": {"S": "1"}}
+
+
+async def test_message_text_and_search_terms_never_reach_logs_or_usage(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    fake = PostingDiscord()
+    fake.history[0]["content"] = "MARKER-message"
+    mcp = server.build(Reader(fake, approved()), auth=None)  # type: ignore[arg-type]
+    _signed_in(monkeypatch)
+    out = io.StringIO()
+    with redirect_stdout(out):
+        async with Client(mcp) as c:
+            assert "MARKER-message" in str(await c.call_tool("read_messages", {"channel_id": ENG}))
+            await c.call_tool("search_recent", {"channel_id": ENG, "query": "MARKER-search"})
+            await c.call_tool("post_message", {"channel_id": ENG, "text": "MARKER-post"})
+            with pytest.raises(ToolError):
+                await c.call_tool("post_message", {"channel_id": GENERAL, "text": "MARKER-refused"})
+    ours = [r.getMessage() for r in caplog.records if r.name.startswith("discord_mcp")]
+    assert out.getvalue().count("tool_call") == 4 and ours
+    assert "MARKER" not in out.getvalue() + "".join(ours)

@@ -50,6 +50,8 @@ TITLE = "Connector admin"
 NOTE = "Only for the people who run this connector."
 NOTHING_CHANGED = "That entry isn't on the list any more, or the ID isn't valid, so nothing changed."
 DISCORD_ID = re.compile(r"[0-9]{15,21}")
+NONCE = re.compile(r"[A-Za-z0-9_-]{22}")
+USAGE_SECONDS = 10.0
 # Button: the list the entry must be on (it leaves that list), and what to say afterwards.
 FROM_LIST = {
     "approve": (REQUESTS, "Approved. It takes effect within a minute."),
@@ -87,7 +89,8 @@ class Admin:
         prefix = url_path(base_url)
         self.path = prefix or PATH  # as the browser sees it
         self.callback_path = f"{prefix}{CALLBACK}"
-        # Its own key purpose: values signed by the public Request access page are never valid here.
+        # A key the public server can't read (app_secrets.load_admin_key), so even code running there couldn't
+        # make a session for this page. Its own purpose too: what other pages sign is never valid here.
         self._signer = Signer(signing_key, purpose="admin")
         self._operators = operators
         self._store = store
@@ -95,7 +98,10 @@ class Admin:
         self._http = http or httpx.AsyncClient(timeout=15)
 
     async def start(self, request: Request) -> Response:
-        nonce = secrets.token_urlsafe(16)
+        # Keep this browser's value if it has one, so opening the page twice doesn't end the first one's session.
+        nonce = request.cookies.get(COOKIE, "")
+        if not NONCE.fullmatch(nonce):
+            nonce = secrets.token_urlsafe(16)
         state = self._signer.dumps({"k": "state", "n": nonce, "exp": time.time() + SESSION_SECONDS})
         url = AUTHORIZE + "?" + urlencode(
             {
@@ -166,6 +172,8 @@ class Admin:
         if action == "approve":
             await asyncio.to_thread(self._store.add, COLLECTION, id_, _today(), listed[id_])
         await asyncio.to_thread(self._store.remove, collection, id_)
+        if action == "decline" and id_ in dict(await asyncio.to_thread(self._store.list_entries, COLLECTION)):
+            return f"{listed[id_] or id_}: The request is gone, but this server is still approved. Use Remove to stop it."
         return f"{listed[id_] or id_}: {done}"
 
     async def _block(self, id_: str) -> str | None:
@@ -267,7 +275,7 @@ class Admin:
         if not self._usage:
             return ""
         try:
-            return await self._usage.get()
+            return await asyncio.wait_for(self._usage.get(), USAGE_SECONDS)
         except Exception as exc:
             log.error("usage figures failed: %s", type(exc).__name__)
             return "The usage figures couldn't be loaded. Press Refresh to try again."
@@ -366,7 +374,7 @@ def create_app() -> Starlette:
             client_id=config.DISCORD_CLIENT_ID,
             client_secret=secret.client_secret,
             base_url=config.ADMIN_BASE_URL,
-            signing_key=secret.jwt_signing_key,
+            signing_key=app_secrets.load_admin_key(),
             operators=config.OPERATOR_USER_IDS,
             store=DynamoDBApprovals(config.DYNAMODB_TABLE, config.AWS_REGION),
             usage=UsageReport(config.USAGE_LOG_GROUP, config.AWS_REGION) if config.USAGE_LOG_GROUP else None,

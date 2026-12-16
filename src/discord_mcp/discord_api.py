@@ -91,7 +91,10 @@ class DiscordClient:
                 raise DiscordError(f"discord returned {resp.status_code}")
             if resp.status_code == 204:
                 return None
-            return resp.json()
+            try:
+                return resp.json()
+            except ValueError:
+                raise DiscordError("unreadable response") from None
         raise RateLimitedByDiscord("rate limited")
 
     async def _get(
@@ -133,8 +136,8 @@ class DiscordClient:
     async def bot_guild_ids(self) -> frozenset[str]:
         """Servers the bot is in. One paged call instead of probing each server (which Discord
         would count as invalid requests for servers the bot isn't in)."""
-        now = time.monotonic()
-        if self._bot_guilds is None or now - self._bot_guilds[0] > BOT_GUILDS_TTL:
+        now = time.time()  # not monotonic(): that may stop while Lambda freezes an idle copy
+        if self._bot_guilds is None or not 0 <= now - self._bot_guilds[0] <= BOT_GUILDS_TTL:
             ids = frozenset(str(g["id"]) for g in await self._all_guilds(None))
             self._bot_guilds = (now, ids)
         return self._bot_guilds[1]

@@ -238,3 +238,11 @@ async def test_servers_listed_across_pages() -> None:
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://mcp.example.test")
     page = await _sign_in(client)
     assert "100000000000009999" in page  # the 201st server is still found
+
+
+async def test_no_second_request_for_a_server_approved_a_moment_ago(setup) -> None:
+    client, table, _, notified = setup
+    page = await _sign_in(client)  # remembers "not approved" for a minute
+    table.items[(COLLECTION, OWNED)] = {"collection": {"S": COLLECTION}, "key": {"S": OWNED}}
+    resp = await client.post(PATH, data={"session": _session(page), "server_id": OWNED, **ALL_YES})
+    assert "approved" in resp.text and (REQUESTS, OWNED) not in table.items and notified == []

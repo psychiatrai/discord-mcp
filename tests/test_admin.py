@@ -348,3 +348,76 @@ async def test_approvals_work_when_usage_fails() -> None:
     site = Site(logs=FakeLogs("2026-12-16", status="Failed"))
     page = await site.sign_in()
     assert page.status_code == 200 and "couldn't be loaded" in page.text and WAITING in page.text
+
+
+async def test_slow_usage_never_holds_up_the_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    site = Site(logs=FakeLogs("2026-12-16"))
+    assert site.admin._usage
+
+    async def slow() -> Any:
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(site.admin._usage, "get", slow)
+    monkeypatch.setattr(admin_module, "USAGE_SECONDS", 0.01)
+    page = await asyncio.wait_for(site.sign_in(), 5)
+    assert "couldn't be loaded" in page.text and WAITING in page.text
+
+
+async def test_usage_queries_cover_whole_days_and_every_refusal() -> None:
+    logs = FakeLogs("2026-12-16")
+    await UsageReport("g", "us-east-1", client=logs).get()
+    assert sorted({(q["endTime"] // 86400) - q["startTime"] // 86400 + 1 for q in logs.started}) == [7, 30]
+    assert all(q["startTime"] % 86400 == 0 for q in logs.started)
+    assert all("Outcome in ['denied', 'rejected']" in q["queryString"] for q in logs.started)
+
+
+async def test_second_tab_keeps_the_first_one_signed_in() -> None:
+    site = Site()
+    session = await site.session()
+    again = await site.client.get(PATH)
+    cookie = again.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "secure" in cookie and "samesite=lax" in cookie
+    assert (await site.client.post(PATH, data=press(session, "decline"))).status_code == 200
+
+
+async def test_a_planted_cookie_value_is_replaced() -> None:
+    site = Site()
+    resp = await site.client.get(PATH, headers={"cookie": f"{COOKIE}=short"})
+    assert f"{COOKIE}=short" not in resp.headers["set-cookie"]
+
+
+async def test_declining_a_repeat_request_says_the_server_is_still_approved() -> None:
+    site = Site()
+    site.store.add(COLLECTION, WAITING, "2026-12-16", "Test")
+    resp = await site.client.post(PATH, data=press(await site.session(), "decline"))
+    assert "still approved" in resp.text and "Declined." not in resp.text
+
+
+def test_operator_page_has_its_own_signing_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    from discord_mcp import app_secrets, config
+
+    monkeypatch.delenv("DISCORD_MCP_ADMIN_SIGNING_KEY", raising=False)
+    monkeypatch.setattr(config, "ADMIN_KEY_SECRET_ID", "")
+    with pytest.raises(RuntimeError):  # never falls back to the key the public server holds
+        app_secrets.load_admin_key()
+    monkeypatch.setenv("DISCORD_MCP_ADMIN_SIGNING_KEY", "short")
+    with pytest.raises(ValueError):
+        app_secrets.load_admin_key()
+
+
+def test_start_up_signs_sessions_with_the_pages_own_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from discord_mcp import app_secrets, config
+
+    used: dict[str, Any] = {}
+    monkeypatch.setattr(config, "DISCORD_CLIENT_ID", "123")
+    monkeypatch.setattr(config, "ADMIN_BASE_URL", BASE)
+    monkeypatch.setattr(config, "OPERATOR_USER_IDS", frozenset({OPERATOR}))
+    monkeypatch.setenv("DISCORD_MCP_ADMIN_SIGNING_KEY", "only-for-the-operator-page-" + "x" * 20)
+    monkeypatch.setattr(app_secrets, "load_or_env", lambda: SimpleNamespace(client_secret="c", jwt_signing_key="shared"))
+    monkeypatch.setattr(admin_module, "Admin", lambda **kw: used.update(kw) or Site().admin)
+    admin_module.create_app()
+    assert used["signing_key"].startswith("only-for-the-operator-page-")

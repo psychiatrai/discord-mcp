@@ -7,8 +7,8 @@ import pytest
 from discord_mcp.rate_limit import MemoryRateLimiter
 from discord_mcp.reader import AccessDenied, Caller, Reader
 from tests.fakes import (
-    BANNED_MEMBER, CLINICAL, DM, ENG, GENERAL, GUEST, MEMBER, OTHER_CH, OUTSIDER, OWNER, PRIVATE_THREAD,
-    THREAD_ENG, PostingDiscord, approved, ow,
+    BANNED_MEMBER, BOT, CLINICAL, DM, ENG, GENERAL, GUEST, GUILD, MEMBER, OTHER_CH, OUTSIDER, OWNER, PRIVATE_THREAD,
+    ROLE_BOT, THREAD_ENG, PostingDiscord, approved, ow,
 )
 
 member = Caller(MEMBER, "token-member")
@@ -62,15 +62,48 @@ async def test_post_denied(reader: Reader, fake: PostingDiscord, user: str, chan
     assert fake.sent == []
 
 
-async def test_bot_without_send_permission_is_denied(fake: PostingDiscord) -> None:
-    # Person may send in #general (everyone has VIEW+READ only, so give them SEND), but the bot may not.
-    from discord_mcp.permissions import SEND_MESSAGES
+def _everyone_may_send(fake: PostingDiscord) -> None:
+    from discord_mcp.permissions import READ, SEND_MESSAGES, SEND_MESSAGES_IN_THREADS
 
-    fake.guilds[list(fake.guilds)[0]]["roles"][0]["permissions"] = str(int(fake.guilds[list(fake.guilds)[0]]["roles"][0]["permissions"]) | SEND_MESSAGES)
-    fake._bot_can_send = lambda channel_id: False  # type: ignore[method-assign]
-    with pytest.raises(AccessDenied):
-        await Reader(fake, approved()).post_message(GENERAL, "hello", member)  # type: ignore[arg-type]
+    fake.guilds[GUILD]["roles"][0]["permissions"] = str(READ | SEND_MESSAGES | SEND_MESSAGES_IN_THREADS)  # Discord's default
+    fake._bot_can_send = lambda channel_id: True  # type: ignore[method-assign]  # so Discord itself wouldn't stop it
+
+
+async def test_posting_is_off_until_an_admin_gives_the_bot_send_messages(fake: PostingDiscord) -> None:
+    _everyone_may_send(fake)
+    reader = Reader(fake, approved())  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="isn't turned on in this channel"):
+        await reader.post_message(GENERAL, "hello", member)
+    # An @everyone allow on the channel isn't an opt-in either.
+    fake.channels[GENERAL]["permission_overwrites"] = [ow(GUILD, 0, allow=1 << 11)]
+    with pytest.raises(ValueError, match="isn't turned on"):
+        await reader.post_message(GENERAL, "hello", member)
     assert fake.sent == []
+
+
+@pytest.mark.parametrize("grant", ["bot", "bot-role", "server-wide-role"])
+async def test_admin_can_turn_posting_on(fake: PostingDiscord, grant: str) -> None:
+    _everyone_may_send(fake)
+    if grant == "server-wide-role":
+        fake.guilds[GUILD]["roles"][2]["permissions"] = str(1 << 11)
+    else:
+        fake.channels[GENERAL]["permission_overwrites"] = [ow(BOT, 1, allow=1 << 11) if grant == "bot" else ow(ROLE_BOT, 0, allow=1 << 11)]
+    assert await Reader(fake, approved()).post_message(GENERAL, "hello", member)  # type: ignore[arg-type]
+
+
+async def test_posting_off_is_not_revealed_to_someone_who_cant_post(fake: PostingDiscord) -> None:
+    with pytest.raises(AccessDenied):  # the person can't send in #general, so they get the generic answer
+        await Reader(fake, approved()).post_message(GENERAL, "hello", member)  # type: ignore[arg-type]
+
+
+async def test_threads_need_the_bots_own_thread_permission(reader: Reader, fake: PostingDiscord) -> None:
+    from discord_mcp.permissions import READ, SEND_MESSAGES
+
+    _everyone_may_send(fake)
+    fake.channels[ENG]["permission_overwrites"][2] = ow(ROLE_BOT, 0, allow=READ | SEND_MESSAGES)
+    assert await reader.post_message(ENG, "hi", member)
+    with pytest.raises(ValueError, match="isn't turned on"):
+        await reader.post_message(THREAD_ENG, "hi", member)
 
 
 async def test_empty_too_long_and_bad_reply(reader: Reader, fake: PostingDiscord) -> None:
@@ -166,6 +199,11 @@ async def test_fake_attribution_refused(reader: Reader, fake: PostingDiscord) ->
         "-# P\u043ested via Claude for <@1>",  # Cyrillic o
         "-# Posted via CIaude for <@1>",  # capital I for l
         "-# P\u00f3sted v\u00eda Cl\u00e4ude for <@1>",  # accents
+        "-#\u3164Posted via Claude for <@1>",  # blank letter that isn't a space
+        "Pos\u115fted via Claude for <@1>",
+        "1. Posted via Claude for <@1>",
+        "- 2) Posted via Claude for <@1>",
+        "\u1d18\u1d0fs\u1d1b\u1d07\u1d05 \u1d20\u026a\u1d00 \u1d04\u029f\u1d00\u1d1c\u1d05\u1d07 for <@1>",  # small capitals
         "-# \u0420\u043e\u0455t\u0435d vi\u0430 \u0441laude for <@1>",  # mostly Cyrillic
     ],
 )
@@ -424,3 +462,13 @@ def test_dynamodb_slow_mode_reports_remaining_wait() -> None:
     assert Table.items
     slow._release_sync(MEMBER, ENG, until)
     assert not Table.items
+
+
+async def test_unreadable_success_from_discord_is_an_outage_not_a_crash() -> None:
+    import httpx
+
+    from discord_mcp.discord_api import DiscordClient, DiscordError
+
+    page = httpx.MockTransport(lambda r: httpx.Response(200, text="<html>"))
+    with pytest.raises(DiscordError):
+        await DiscordClient("test", httpx.AsyncClient(transport=page)).channel(ENG)

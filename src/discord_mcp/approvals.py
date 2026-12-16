@@ -66,9 +66,9 @@ class DynamoDBApprovals:
         return await self._exists(collection, id_)
 
     async def _exists(self, collection: str, id_: str) -> bool:
-        now = time.monotonic()
+        now = time.time()  # not monotonic(): that may stop while Lambda freezes an idle copy
         cached = self._cache.get((collection, id_))
-        if cached and now - cached[0] < CACHE_SECONDS:
+        if cached and 0 <= now - cached[0] < CACHE_SECONDS:
             return cached[1]
         found = await asyncio.to_thread(self._get_sync, collection, id_)
         self._cache[(collection, id_)] = (now, found)
@@ -117,6 +117,7 @@ class DynamoDBApprovals:
             "KeyConditionExpression": "#c = :c",
             "ExpressionAttributeNames": {"#c": "collection"},
             "ExpressionAttributeValues": {":c": {"S": collection}},
+            "ConsistentRead": True,  # a change just made shows at once
         }
         while True:
             page = self._client.query(**kwargs)

@@ -198,3 +198,38 @@ async def test_everything_is_served_under_the_base_url_path(monkeypatch) -> None
 
         for path in ("/", "/mcp", "/authorize", "/request-access"):
             assert (await c.get(path)).status_code == 404, path
+
+
+async def test_production_app_settings(monkeypatch) -> None:
+    """The choices the privacy page relies on: encrypted sign-ins, 30-day expiry, known redirects, limits, quiet logs."""
+    import logging
+
+    from fastmcp.server.auth.providers import discord as discord_provider
+    from key_value.aio.wrappers.encryption import FernetEncryptionWrapper
+
+    seen: dict = {}
+    real_provider, real_reader = discord_provider.DiscordProvider, server.Reader
+
+    def provider(**kw):
+        seen["auth"] = kw
+        return real_provider(**kw)
+
+    def reader(*a, **kw):
+        seen["reader"] = kw
+        return real_reader(*a, **kw)
+
+    monkeypatch.setattr(discord_provider, "DiscordProvider", provider)
+    monkeypatch.setattr(server, "Reader", reader)
+    monkeypatch.setenv("DISCORD_MCP_SECRETS_JSON", FAKE_SECRETS)
+    monkeypatch.setattr(config, "DISCORD_CLIENT_ID", "800000000000000001")
+    monkeypatch.setattr(config, "BASE_URL", "https://discord-mcp.example.test")
+    server.create_app()
+    auth = seen["auth"]
+    assert isinstance(auth["client_storage"], FernetEncryptionWrapper) and auth["required_scopes"] == ["identify", "guilds"]
+    month = 30 * 24 * 3600
+    assert auth["client_registration_ttl_seconds"] == auth["fallback_refresh_token_expiry_seconds"] == month
+    assert auth["allowed_client_redirect_uris"] == [
+        "https://claude.ai/api/mcp/auth_callback", "http://localhost:*", "http://127.0.0.1:*",
+    ]
+    assert all(seen["reader"][name] is not None for name in ("rate_limiter", "read_limiter", "slow_mode"))
+    assert all(logging.getLogger(n).level >= logging.WARNING for n in ("fastmcp", "mcp", "httpx", "uvicorn"))

@@ -38,7 +38,7 @@ def edge(uri: str) -> dict[str, Any]:
     [
         "/discord/mcp", "/discord/authorize", "/discord/request-access/callback",
         "/.well-known/oauth-protected-resource/discord/mcp", "/.well-known/oauth-authorization-server/discord",
-        "/discord/administrator", "/discord/%61dmin",  # not the operator page, so never its cookie
+        "/discord/administrator",  # not the operator page, so never its cookie
     ],
 )
 def test_public_paths_get_only_the_public_cookies(uri: str) -> None:
@@ -56,7 +56,8 @@ def test_trailing_slash_is_dropped() -> None:
 
 
 @pytest.mark.parametrize(
-    "uri", ["/", "", "/discord", "/mcp", "/discordx/mcp", "/.env", "/.well-known/openid-configuration", "/x/discord/mcp"]
+    "uri", ["/", "", "/discord", "/mcp", "/discordx/mcp", "/.env", "/.well-known/openid-configuration", "/x/discord/mcp",
+            "/discord/%61dmin", "/discord//admin", "/discord/x/../admin", "/discord/admin/..", "/discord/./admin"]
 )
 def test_everything_else_stops_at_the_edge(uri: str) -> None:
     assert edge(uri) == {"statusCode": 404, "statusDescription": "Not Found"}

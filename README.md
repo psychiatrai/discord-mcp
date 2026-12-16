@@ -14,11 +14,11 @@ when you ask it to, and post messages where your server admins allow it. Use it 
 
 - **Reads by default, posts only where allowed.** It can list servers, channels and threads, read
   messages and search recent history. It can post or reply only in channels where an admin has
-  given the bot **Send Messages**. There's no code that edits, deletes, reacts, sends DMs or changes settings. The only other
+  given the bot itself **Send Messages**. What @everyone may do doesn't count. There's no code that edits, deletes, reacts, sends DMs or changes settings. The only other
   thing the bot does by itself is leave servers that weren't approved within 7 days.
 - **Posting is clearly labelled and can't ping.** Posts come from the bot and end with
   "Posted via Claude for @you". @everyone, @here, role and user mentions never notify anyone.
-  A post that contains its own "Posted via Claude" line, even a disguised one, is refused.
+  A post that contains its own "Posted via Claude" line, or one disguised in the common ways, is refused.
   Each person can make at most 10 posts and 60 read requests in each clock minute.
   Claude asks you before each post, unless you have set this tool to always allow. Keep that approval on:
   a message Claude reads could try to trick it into posting.
@@ -29,16 +29,17 @@ when you ask it to, and post messages where your server admins allow it. Use it 
   Private threads and DMs are never readable.
 - **Only approved servers.** A server gets nothing until the operator of that copy has approved it, even if
   the bot was added. Age-restricted channels, and servers Discord marks as age-restricted or explicit, are skipped: never read or posted in.
-  Attachments and cards that Discord's scanning marks as explicit or gore are left out too. Discord doesn't tell bots why something
+  Attachments and cards that Discord's scanning marks as explicit, gore or self-harm are left out too. Discord doesn't tell bots why something
   is restricted, and can't flag what nobody has labelled, so admins must also keep the bot out of unlabelled channels like that.
   The operator can also block a person after a misuse report.
-- **Server admins stay in control.** The bot sees only the channels an admin grants it.
+- **Server admins stay in control.** Like any member, the bot can read the channels that everyone can read. Admins can
+  deny it **View Channel** anywhere, and it can't see private channels unless an admin adds it.
   Kick the bot and access stops at once.
 - **No message storage.** Messages go from Discord straight to Claude and are never written to disk.
   The only stored data is sign-in records (encrypted, removed after 30 days of no use; the database
   deletes expired records within a few days) and short-lived counters of how many reads, posts
   and access requests each person made (Discord user ID and a count only), plus the IDs and names of servers that asked for
-  access (unanswered requests are deleted after 90 days) or were approved, and the IDs of blocked people. Logs hold IDs and counts, never message text or search terms.
+  access (unanswered requests are deleted after 90 days) or were approved, the IDs of blocked people, and slow-mode waits (Discord user ID, channel ID and end time). Logs hold IDs and counts, never message text or search terms.
 
 What Claude does with the messages it reads is covered by your Claude plan's terms.
 Discord doesn't allow its message content to be used for AI training, so if you're on a personal
@@ -75,10 +76,13 @@ The hosted version is for people aged 18 or over, in servers we have approved.
    status. Until we approve it, a server gets nothing, even if the bot was added. If the bot is added and the
    server isn't approved within 7 days, the bot leaves; add it again once it's approved.
 2. **Invite the bot** (server admin): open the invite link *(coming soon)*. It asks for no permissions.
-3. **Pick channels** (server admin): in each channel or category Claude may read, open
-   **Edit Channel > Permissions**, add the bot, and allow **View Channel** and **Read Message History**.
-   To let people post there through Claude, also allow **Send Messages** (and **Send Messages in Threads**).
-   Leave those off to keep a channel read-only.
+3. **Pick channels** (server admin): the bot starts with what **@everyone** can do, so it can already read every
+   channel that's open to everyone. For each channel or category, open **Edit Channel > Permissions** and add the bot:
+   - To keep the bot out, deny **View Channel**. Do this straight after inviting it, for anything with health, adult
+     or other sensitive content.
+   - To let it into a private channel, allow **View Channel** and **Read Message History**.
+   - To let people post there through Claude, allow **Send Messages** (and **Send Messages in Threads**). Posting
+     stays off until you do, even if @everyone can send messages.
 4. **Add the connector** in Claude:
    - Team or Enterprise: an Owner goes to **Organization settings > Connectors > Add > Custom > Web**,
      enters the server URL, and chooses **Use Claude's published identity**.
@@ -102,8 +106,7 @@ You need an AWS account, the AWS SAM CLI and Python 3.13.
 ### 2. Invite the bot and pick channels
 
 Open `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot&permissions=0`,
-choose your server, then grant the bot **View Channel** and **Read Message History** on the channels
-Claude may read (as in "Use the hosted version", step 3).
+choose your server, then choose where the bot may read and post (as in "Use the hosted version", step 3).
 
 ### 3. Store the secrets in AWS Secrets Manager
 
@@ -145,11 +148,14 @@ Either way, a daily job (`discord-mcp-cleanup`) makes the bot leave any server t
 you deploy, allow the server before the first run. If you revoke a server later, the bot leaves at the next
 run, because the 7 days count from when it joined.
 
-To approve servers, block people and see usage on a web page, also set `OperatorUserIds` to your Discord user ID (in Discord, turn on
+To approve servers, block people and see usage on a web page, clear `AllowedGuildIds` by passing
+`'AllowedGuildIds=""'` (SAM keeps the old value if you leave it out), and approve your own server soon after, before the
+next daily clean-up. Also set `OperatorUserIds` to your Discord user ID (in Discord, turn on
 **Developer Mode**, right-click your name and choose **Copy User ID**; separate several with commas). The output
 then shows `AdminUrl`. Deploy again with `AdminBaseUrl=<AdminUrl without the trailing slash>`, and add
 `ADMIN_BASE_URL/callback` to the Discord redirects. Only those accounts can use the page, so turn on two-factor
-sign-in for them. Pass these settings on every later deploy too. The page exists only when `AllowedGuildIds` is empty.
+sign-in for them. The page exists only when `AllowedGuildIds` is empty.
+AWS makes a separate signing key for the page, in its own secret (about $0.40 a month more).
 
 To get an email when an admin requests access, also set `OperatorEmail=you@example.com`. AWS then sends
 that address a subscription email: open it and click **Confirm subscription**, or no notices arrive.
@@ -179,8 +185,8 @@ you set `CustomDomain`.
 The DynamoDB table is kept if you delete the stack, so sign-ins and approvals aren't lost by accident. To
 deploy the stack again afterwards, first delete the `discord-mcp-oauth` table or import it into the new stack.
 
-It runs on Lambda, DynamoDB on demand and one secret, so a small team's cost is about
-$0.40 a month for the secret plus a few cents.
+It runs on Lambda, DynamoDB on demand and one secret (two with the operator page), so a small team's cost is about
+$0.40 a month for each secret plus a few cents.
 
 ### Approve servers and block people
 
@@ -209,7 +215,7 @@ When `AllowedGuildIds` is set, that list is used instead, and approvals and bloc
 ### See who is using it
 
 The operator page has a **Usage** section. If you don't have the page, the deploy creates a CloudWatch dashboard named
-`discord-mcp-usage` instead. Both list the servers using the
+`discord-mcp-usage` instead, where limits and invalid requests aren't counted as denied. Both list the servers using the
 connector by server ID, with calls, people, denied calls and errors for each, plus daily totals and calls
 per tool. Per-server figures come from the logs, so they go back 30 days. Server names, message content and search terms are never logged. The page adds server names from your approvals list.
 Calls to servers you haven't approved, or that are age-restricted, count in the overall totals only.
@@ -226,6 +232,7 @@ Calls to servers you haven't approved, or that are age-restricted, count in the 
 | `DISCORD_MCP_ADMIN_BASE_URL` | Optional public URL of the operator page, no trailing slash |
 | `DISCORD_MCP_OPERATOR_USER_IDS` | Discord user IDs that may use the operator page |
 | `DISCORD_MCP_USAGE_LOG_GROUP` | Log group the operator page counts usage from (the deploy sets it) |
+| `DISCORD_MCP_ADMIN_KEY_SECRET_ID` | Secret holding the operator page's own signing key (the deploy makes it) |
 | `DISCORD_MCP_SECRET_ID` | Secrets Manager secret name (default `discord-mcp`) |
 
 ## Development

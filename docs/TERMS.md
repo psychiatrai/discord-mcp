@@ -23,14 +23,16 @@ information. Not affiliated with Discord or Anthropic.
      gambling, or dangerous or regulated goods, even if the channel isn't labelled. If we learn of one, we may remove
      the server's approval.
 
-   Server admins decide which channels the bot can see. Don't use it in a server unless an admin added the bot.
+   Server admins decide which channels the bot can see. Unless they deny it, the bot can read every channel that
+   everyone in the server can read. It can post only where an admin gives the bot itself permission to.
+   Don't use it in a server unless an admin added the bot.
 3. **Your responsibilities.** Follow Discord's Terms of Service and Community Guidelines and your Claude
    plan's terms. Don't use the service to collect data about people, build profiles, scrape servers,
    train AI models, spam, harass, impersonate anyone, or for anything unlawful. You're responsible for what
    you ask Claude to post, so check each post before you approve it. Don't try to read channels you can't see, overload the
    service or get around its limits.
 4. **Sensitive information.** Discord isn't built for health, financial or other sensitive personal
-   information. Don't give the bot access to channels that hold it.
+   information. Keep the bot out of channels that hold it.
 5. **Privacy.** See the [privacy policy](PRIVACY.md). We don't store message content.
 6. **Availability.** We provide the service as is, without a guarantee that it will always be available
    or error-free, and we may change limits or end it with reasonable notice. We may suspend access that

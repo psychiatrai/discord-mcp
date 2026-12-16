@@ -224,3 +224,29 @@ def test_does_not_start_without_operators_or_url(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(config, missing, type(getattr(config, missing))())
     with pytest.raises(RuntimeError):
         admin_module.create_app()
+
+
+async def test_page_works_under_a_path_on_a_shared_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    site = Site()
+    base = "https://connectors.example.test/discord/admin"
+    site.admin = Admin(
+        client_id="123", client_secret="test-secret", base_url=base, signing_key=KEY, operators=frozenset({OPERATOR}),
+        store=site.store, http=httpx.AsyncClient(transport=httpx.MockTransport(site._discord)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=build(site.admin)), base_url="https://connectors.example.test"
+    ) as c:
+        start = await c.get("/discord/admin")
+        m = re.search(r'href="([^"]+oauth2[^"]+)"', start.text)
+        assert m
+        url = httpx.URL(html.unescape(m.group(1)))
+        assert url.params["redirect_uri"] == f"{base}/callback"
+        page = await c.get("/discord/admin/callback", params={"code": "abc", "state": url.params["state"]})
+        assert page.status_code == 200 and 'action="/discord/admin"' in page.text
+        token = re.search(r'name="session" value="([^"]+)"', page.text)
+        assert token
+        done = await c.post("/discord/admin", data=press(html.unescape(token.group(1))))
+        assert done.status_code == 200 and (COLLECTION, WAITING) in site.saved()
+        refused = await c.get("/discord/admin/callback")
+        assert refused.status_code == 400 and 'href="/discord/admin"' in refused.text
+        assert (await c.get("/")).status_code == 404 and (await c.get("/callback")).status_code == 404

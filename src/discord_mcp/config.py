@@ -8,16 +8,23 @@ they're read from AWS Secrets Manager at start-up (see app_secrets.py).
 from __future__ import annotations
 
 import os
+from urllib.parse import urlsplit
 
 
 def _ids(raw: str) -> frozenset[str]:
     return frozenset(x.strip() for x in raw.split(",") if x.strip())
 
 
+def url_path(url: str) -> str:
+    """The path part of a public URL without a trailing slash: "" for https://host, "/discord" for https://host/discord."""
+    return urlsplit(url).path.rstrip("/")
+
+
 # Discord application ID (also the OAuth2 client ID). Public value.
 DISCORD_CLIENT_ID: str = os.environ.get("DISCORD_CLIENT_ID", "")
 
-# Public HTTPS URL of this server, without a trailing slash.
+# Public HTTPS URL of this server, without a trailing slash. It may include a path, such as
+# https://connectors.example.com/discord; everything is then served under that path.
 BASE_URL: str = os.environ.get("DISCORD_MCP_BASE_URL", "")
 
 # Optional, for self-hosting: the Discord servers this copy serves. When empty, servers must be

@@ -36,6 +36,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
 from discord_mcp.approvals import COLLECTION, REQUESTS, DynamoDBApprovals
+from discord_mcp.config import url_path
 from discord_mcp.permissions import ADMINISTRATOR
 from discord_mcp.rate_limit import RateLimited, RateLimiter
 
@@ -135,10 +136,6 @@ label{{display:block;margin:.5rem 0}} fieldset{{border:1px solid #cbd2d9;border-
     return HTMLResponse(doc, status_code=status, headers=SECURITY_HEADERS)
 
 
-def _error(message: str, status: int = 400) -> HTMLResponse:
-    return _page("Request access", f'<h1>Request access</h1><p>{html.escape(message)}</p><p><a href="{PATH}">Start again</a></p>', status)
-
-
 class RequestAccess:
     def __init__(
         self,
@@ -155,6 +152,7 @@ class RequestAccess:
         self._client_id = client_id
         self._client_secret = client_secret
         self._redirect = f"{base_url}{CALLBACK}"
+        self._path = f"{url_path(base_url)}{PATH}"  # as the browser sees it, for links, forms and the cookie
         self._signer = Signer(signing_key)
         self._store = store
         self._notify = notify
@@ -182,7 +180,7 @@ class RequestAccess:
             f'<p><a class="btn" href="{html.escape(url)}">Sign in with Discord</a></p>'
         )
         resp = _page("Request access", body)
-        resp.set_cookie(STATE_COOKIE, nonce, max_age=SESSION_SECONDS, httponly=True, secure=True, samesite="lax", path=PATH)
+        resp.set_cookie(STATE_COOKIE, nonce, max_age=SESSION_SECONDS, httponly=True, secure=True, samesite="lax", path=self._path)
         return resp
 
     # --- GET /request-access/callback ---
@@ -191,22 +189,22 @@ class RequestAccess:
         nonce = request.cookies.get(STATE_COOKIE, "")
         code = request.query_params.get("code", "")
         if request.query_params.get("error"):
-            return _error("You didn't finish signing in with Discord, so nothing was sent.")
+            return self._error("You didn't finish signing in with Discord, so nothing was sent.")
         if not state or not nonce or not _same(str(state.get("n")), nonce) or not code:
-            return _error("That sign-in link expired or didn't come from this page.")
+            return self._error("That sign-in link expired or didn't come from this page.")
         try:
             token = await self._exchange(code)
             user_id, guilds = await self._me(token)
             del token  # used once, never stored
         except (httpx.HTTPError, ValueError, KeyError):
             log.info("request-access sign-in failed")
-            return _error("Discord sign-in didn't work. Please try again.", 502)
+            return self._error("Discord sign-in didn't work. Please try again.", 502)
 
         if await self._blocked(user_id):
-            return _error(BLOCKED, 403)
+            return self._error(BLOCKED, 403)
         managed = [g for g in guilds if manages(g) and str(g.get("id", "")).isdigit()][:MAX_MANAGED]
         if not managed:
-            return _error("You don't own or manage any Discord server, so there's nothing to request.", 403)
+            return self._error("You don't own or manage any Discord server, so there's nothing to request.", 403)
         statuses = await asyncio.gather(*(self._status(str(g["id"])) for g in managed))
         rows = []
         for g, status in zip(managed, statuses, strict=True):
@@ -229,7 +227,7 @@ class RequestAccess:
         )
         body = (
             "<h1>Choose a server</h1>"
-            f'<form method="post" action="{PATH}">'
+            f'<form method="post" action="{self._path}">'
             f'<input type="hidden" name="session" value="{html.escape(session)}">'
             f"<fieldset><legend>Servers you manage</legend>{''.join(rows)}</fieldset>"
             f"<fieldset><legend>Please confirm</legend>{checks}</fieldset>"
@@ -243,22 +241,22 @@ class RequestAccess:
         session = self._signer.loads(str(form.get("session", "")))
         nonce = request.cookies.get(STATE_COOKIE, "")
         if not session or not nonce or not _same(str(session.get("n")), nonce):
-            return _error("This form expired. Please sign in again.")
+            return self._error("This form expired. Please sign in again.")
         gid = str(form.get("server_id", ""))
         names: dict[str, str] = session.get("names", {})
         if gid not in session.get("g", []):
-            return _error("Please pick one of the servers you manage.", 403)
+            return self._error("Please pick one of the servers you manage.", 403)
         if any(form.get(key) != "yes" for key in DECLARATIONS):
-            return _error("Please confirm all three points.")
+            return self._error("Please confirm all three points.")
         user_id = str(session.get("u"))
         if await self._blocked(user_id):
-            return _error(BLOCKED, 403)
+            return self._error(BLOCKED, 403)
         status = await self._status(gid)
         if status == "not requested":
             try:
                 await self._limiter.hit(user_id)
             except RateLimited:
-                return _error("You've sent several requests today. Please try again tomorrow.", 429)
+                return self._error("You've sent several requests today. Please try again tomorrow.", 429)
             await self._add_request(gid, names.get(gid, ""))
             try:
                 self._notify(gid)
@@ -270,12 +268,16 @@ class RequestAccess:
             "Request received",
             "<h1>Request received</h1>"
             f"<p>Status: <strong>{html.escape(status)}</strong>. We review requests by hand. Come back to "
-            f'<a href="{PATH}">this page</a> to check; once it says approved, members can sign in from Claude.</p>',
+            f'<a href="{self._path}">this page</a> to check; once it says approved, members can sign in from Claude.</p>',
         )
-        resp.delete_cookie(STATE_COOKIE, path=PATH)
+        resp.delete_cookie(STATE_COOKIE, path=self._path)
         return resp
 
     # --- helpers ---
+    def _error(self, message: str, status: int = 400) -> HTMLResponse:
+        body = f'<h1>Request access</h1><p>{html.escape(message)}</p><p><a href="{self._path}">Start again</a></p>'
+        return _page("Request access", body, status)
+
     async def _blocked(self, user_id: str) -> bool:
         try:
             return await self._store.is_blocked_user(user_id)

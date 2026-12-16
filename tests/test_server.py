@@ -163,3 +163,38 @@ async def test_change_stream_is_refused_instead_of_held_open(mcp) -> None:
                 call(c, "subscriptions/listen", {"notifications": {"toolsListChanged": True}}), timeout=5
             )
     assert answer["error"]["code"] == -32601  # method not found
+
+
+async def test_everything_is_served_under_the_base_url_path(monkeypatch) -> None:
+    """On a shared host such as connectors.psychiatr.ai the app lives under /discord, and discovery
+    documents sit at the top of the host with that path at the end."""
+    import httpx
+
+    host, base = "https://connectors.example.test", "https://connectors.example.test/discord"
+    monkeypatch.setenv("DISCORD_MCP_SECRETS_JSON", FAKE_SECRETS)
+    monkeypatch.setattr(config, "DISCORD_CLIENT_ID", "800000000000000001")
+    monkeypatch.setattr(config, "BASE_URL", base)
+    monkeypatch.setattr(config, "ALLOWED_GUILD_IDS", frozenset())
+    app = server.create_app()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=host) as c:
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        r = await c.post("/discord/mcp", json=call, headers={"accept": "application/json, text/event-stream"})
+        assert r.status_code == 401
+        resource_url = f"{host}/.well-known/oauth-protected-resource/discord/mcp"
+        assert f'resource_metadata="{resource_url}"' in r.headers["www-authenticate"]
+        resource = (await c.get(resource_url)).json()
+        assert resource["resource"] == f"{base}/mcp" and resource["authorization_servers"] == [base]
+        meta = (await c.get("/.well-known/oauth-authorization-server/discord")).json()
+        assert meta["issuer"] == base
+        for name in ("authorize", "token"):
+            assert meta[f"{'authorization' if name == 'authorize' else name}_endpoint"] == f"{base}/{name}"
+        assert (await c.get("/discord/authorize")).status_code == 400  # reached, and refused without a client
+
+        page = await c.get("/discord/request-access")
+        assert page.status_code == 200 and "Path=/discord/request-access;" in page.headers["set-cookie"]
+        assert "connectors.example.test%2Fdiscord%2Frequest-access%2Fcallback" in page.text
+        error = await c.get("/discord/request-access/callback")
+        assert error.status_code == 400 and 'href="/discord/request-access"' in error.text
+
+        for path in ("/", "/mcp", "/authorize", "/request-access"):
+            assert (await c.get(path)).status_code == 404, path

@@ -32,6 +32,7 @@ from starlette.responses import HTMLResponse, Response
 from starlette.routing import Route
 
 from discord_mcp.approvals import COLLECTION, REQUESTS, DynamoDBApprovals
+from discord_mcp.config import url_path
 from discord_mcp.request_access import API, AUTHORIZE, SESSION_SECONDS, Signer, _page, _same
 
 log = logging.getLogger("discord_mcp")
@@ -41,24 +42,6 @@ CALLBACK = "/callback"
 COOKIE = "__Host-admin"  # the prefix makes browsers insist on HTTPS and this exact host
 TITLE = "Server approvals"
 NOTE = "Only for the people who run this connector. Unofficial, not affiliated with Discord."
-
-
-def _error(message: str, status: int = 400) -> HTMLResponse:
-    body = f'<h1>{TITLE}</h1><p>{html.escape(message)}</p><p><a href="{PATH}">Start again</a></p>'
-    return _page(TITLE, body, status, note=NOTE)
-
-
-def _safe(handler: Callable[[Request], Awaitable[Response]]) -> Callable[[Request], Awaitable[Response]]:
-    """Show a plain page, not a crash, when the database can't be reached."""
-
-    async def wrapped(request: Request) -> Response:
-        try:
-            return await handler(request)
-        except Exception as exc:
-            log.error("admin page failed: %s", type(exc).__name__)
-            return _error("Something went wrong, so this may not have been saved. Start again to check.", 503)
-
-    return wrapped
 
 
 class Admin:
@@ -76,6 +59,9 @@ class Admin:
         self._client_id = client_id
         self._client_secret = client_secret
         self._redirect = f"{base_url}{CALLBACK}"
+        prefix = url_path(base_url)
+        self.path = prefix or PATH  # as the browser sees it
+        self.callback_path = f"{prefix}{CALLBACK}"
         # Its own key purpose: values signed by the public Request access page are never valid here.
         self._signer = Signer(signing_key, purpose="admin")
         self._operators = operators
@@ -107,17 +93,17 @@ class Admin:
         state = self._read(request, request.query_params.get("state", ""), "state")
         code = request.query_params.get("code", "")
         if request.query_params.get("error"):
-            return _error("You didn't finish signing in with Discord.")
+            return self._error("You didn't finish signing in with Discord.")
         if not state or not code:
-            return _error("That sign-in link expired or didn't come from this page.")
+            return self._error("That sign-in link expired or didn't come from this page.")
         try:
             user_id = await self._sign_in(code)
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             log.info("admin sign-in failed")
-            return _error("Discord sign-in didn't work. Please try again.", 502)
+            return self._error("Discord sign-in didn't work. Please try again.", 502)
         if user_id not in self._operators:
             log.warning("admin sign-in refused")
-            return _error("This Discord account can't use this page.", 403)
+            return self._error("This Discord account can't use this page.", 403)
         session = self._signer.dumps(
             {"k": "session", "u": user_id, "n": state["n"], "exp": time.time() + SESSION_SECONDS}
         )
@@ -128,13 +114,13 @@ class Admin:
         token = str(form.get("session", ""))
         session = self._read(request, token, "session")
         if not session:
-            return _error("This page expired. Please sign in again.")
+            return self._error("This page expired. Please sign in again.")
         user_id = str(session.get("u"))
         if user_id not in self._operators:
-            return _error("This Discord account can't use this page.", 403)
+            return self._error("This Discord account can't use this page.", 403)
         action, gid = str(form.get("action", "")), str(form.get("server_id", ""))
         if action not in ("approve", "decline"):
-            return _error("Please use the Approve or Decline button.")
+            return self._error("Please use the Approve or Decline button.")
         waiting = dict(await asyncio.to_thread(self._store.list_entries, REQUESTS))
         if gid not in waiting:
             return await self._list(token, "That server isn't waiting any more, so nothing changed.")
@@ -147,6 +133,22 @@ class Admin:
         return await self._list(token, f"{waiting[gid] or gid}: {done}")
 
     # --- helpers ---
+    def _error(self, message: str, status: int = 400) -> HTMLResponse:
+        body = f'<h1>{TITLE}</h1><p>{html.escape(message)}</p><p><a href="{self.path}">Start again</a></p>'
+        return _page(TITLE, body, status, note=NOTE)
+
+    def safe(self, handler: Callable[[Request], Awaitable[Response]]) -> Callable[[Request], Awaitable[Response]]:
+        """Show a plain page, not a crash, when the database can't be reached."""
+
+        async def wrapped(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except Exception as exc:
+                log.error("admin page failed: %s", type(exc).__name__)
+                return self._error("Something went wrong, so this may not have been saved. Start again to check.", 503)
+
+        return wrapped
+
     def _read(self, request: Request, token: str, kind: str) -> dict[str, Any] | None:
         """The signed value, if it's ours, unexpired, the right kind and from this same browser."""
         data = self._signer.loads(token)
@@ -161,7 +163,7 @@ class Admin:
             asyncio.to_thread(self._store.list_entries, COLLECTION),
         )
         rows = "".join(
-            f'<form method="post" action="{PATH}"><fieldset><legend>{html.escape(name or "No name")}</legend>'
+            f'<form method="post" action="{self.path}"><fieldset><legend>{html.escape(name or "No name")}</legend>'
             f'<p class="status">Server ID {html.escape(gid)}</p>'
             f'<input type="hidden" name="session" value="{html.escape(session)}">'
             f'<input type="hidden" name="server_id" value="{html.escape(gid)}">'
@@ -204,9 +206,9 @@ class Admin:
 def build(admin: Admin) -> Starlette:
     return Starlette(
         routes=[
-            Route(PATH, _safe(admin.start), methods=["GET"]),
-            Route(CALLBACK, _safe(admin.callback), methods=["GET"]),
-            Route(PATH, _safe(admin.decide), methods=["POST"]),
+            Route(admin.path, admin.safe(admin.start), methods=["GET"]),
+            Route(admin.callback_path, admin.safe(admin.callback), methods=["GET"]),
+            Route(admin.path, admin.safe(admin.decide), methods=["POST"]),
         ]
     )
 

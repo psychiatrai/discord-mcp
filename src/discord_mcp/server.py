@@ -18,10 +18,14 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AuthProvider
 from fastmcp.server.dependencies import get_access_token
+from fastmcp.server.http import StarletteWithLifespan
 from mcp.types import ToolAnnotations
 from pydantic import Field
+from starlette.applications import Starlette
+from starlette.routing import Mount
 
 from discord_mcp import usage
+from discord_mcp.config import url_path
 from discord_mcp.discord_api import DiscordError
 from discord_mcp.reader import AccessDenied, Caller, Reader, current_server
 
@@ -163,6 +167,16 @@ def build(reader: Reader, auth: AuthProvider | None, record: Recorder = usage.re
     return mcp
 
 
+def mount(app: StarletteWithLifespan, auth: AuthProvider, base_url: str) -> Starlette:
+    """Serve the app under base_url's path, if it has one. The sign-in discovery documents stay at the
+    top of the host, with the path at the end, because that's where clients look for them (RFC 8414, RFC 9728)."""
+    prefix = url_path(base_url)
+    if not prefix:
+        return app
+    routes = [*auth.get_well_known_routes("/mcp"), Mount(prefix, app=app)]
+    return Starlette(routes=routes, lifespan=app.lifespan)
+
+
 def create_app() -> Any:
     """ASGI app for production (uvicorn behind the AWS Lambda Web Adapter)."""
     from cryptography.fernet import Fernet
@@ -247,4 +261,4 @@ def create_app() -> Any:
                 ),
             ),
         )
-    return mcp.http_app(path="/mcp", stateless_http=True, json_response=True)
+    return mount(mcp.http_app(path="/mcp", stateless_http=True, json_response=True), auth, config.BASE_URL)

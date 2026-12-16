@@ -1,4 +1,4 @@
-"""Operator page: only listed Discord accounts, only servers that are waiting. Synthetic data only."""
+"""Operator page: only listed Discord accounts, only entries on the lists. Synthetic data only."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from discord_mcp import admin as admin_module
 from discord_mcp.admin import CALLBACK, COOKIE, PATH, Admin, build
 from discord_mcp.approvals import BLOCKED_USERS, COLLECTION, REQUESTS, DynamoDBApprovals
 from discord_mcp.request_access import Signer
+from discord_mcp.usage_report import UsageReport
 from tests.test_access_controls import FakeTable
 
 OPERATOR = "700000000000000031"
@@ -27,7 +28,7 @@ BASE = "https://admin.example.test"
 
 
 class Site:
-    def __init__(self, user_id: str = OPERATOR, operators: frozenset[str] = frozenset({OPERATOR})) -> None:
+    def __init__(self, user_id: str = OPERATOR, operators: frozenset[str] = frozenset({OPERATOR}), logs: Any = None) -> None:
         self.user_id = user_id
         self.calls: list[str] = []
         self.token_status = 200
@@ -37,7 +38,7 @@ class Site:
         self.store.add(REQUESTS, WAITING_2, "2026-12-16", "Second server")
         self.admin = Admin(
             client_id="123", client_secret="test-secret", base_url=BASE, signing_key=KEY, operators=operators,
-            store=self.store, http=httpx.AsyncClient(transport=httpx.MockTransport(self._discord)),
+            store=self.store, usage=UsageReport("g", "us-east-1", client=logs) if logs else None, http=httpx.AsyncClient(transport=httpx.MockTransport(self._discord)),
         )
         self.client = self.browser()
 
@@ -76,7 +77,7 @@ UNCHANGED = {(REQUESTS, WAITING), (REQUESTS, WAITING_2)}
 
 
 def press(session: str, action: str = "approve", server_id: str = WAITING) -> dict[str, str]:
-    return {"session": session, "action": action, "server_id": server_id}
+    return {"session": session, "action": action, "id": server_id}
 
 
 async def test_operator_sees_waiting_servers_with_names_escaped() -> None:
@@ -153,7 +154,7 @@ async def test_only_waiting_servers_can_be_approved(server_id: str) -> None:
     assert "nothing changed" in resp.text and site.saved() == UNCHANGED
 
 
-@pytest.mark.parametrize("action", ["", "revoke", "block-user", "APPROVE"])
+@pytest.mark.parametrize("action", ["", "revoke", "block-user", "APPROVE", "add"])
 async def test_unknown_actions_rejected(action: str) -> None:
     site = Site()
     resp = await site.client.post(PATH, data=press(await site.session(), action))
@@ -203,7 +204,7 @@ async def test_logs_hold_ids_only(caplog: pytest.LogCaptureFixture) -> None:
         session = await site.session()
         await site.client.post(PATH, data=press(session))
     text = " ".join(r.getMessage() for r in caplog.records if r.name == "discord_mcp")
-    assert f"admin approve server={WAITING} user={OPERATOR}" in text
+    assert f"admin approve id={WAITING} user={OPERATOR}" in text
     assert "server</b>" not in text and "user-token" not in text and session not in text
 
 
@@ -251,3 +252,99 @@ async def test_page_works_under_a_path_on_a_shared_host(monkeypatch: pytest.Monk
         assert refused.status_code == 400 and 'href="/discord/admin"' in refused.text
         assert all("An independent, open-source developer tool" in r.text for r in (start, page, done, refused))
         assert (await c.get("/")).status_code == 404 and (await c.get("/callback")).status_code == 404
+
+
+APPROVED = "100000000000000024"
+
+
+async def test_remove_an_approved_server() -> None:
+    site = Site()
+    site.store.add(COLLECTION, APPROVED, "2026-12-16", "Old server")
+    resp = await site.client.post(PATH, data=press(await site.session(), "remove", APPROVED))
+    assert "Old server: Removed." in resp.text and site.saved() == UNCHANGED
+
+
+async def test_block_and_unblock_a_person() -> None:
+    site = Site()
+    session = await site.session()
+    resp = await site.client.post(PATH, data=press(session, "block", f" {STRANGER} "))
+    assert "Blocked." in resp.text and site.saved() == UNCHANGED | {(BLOCKED_USERS, STRANGER)}
+    resp = await site.client.post(PATH, data=press(session, "unblock", STRANGER))
+    assert "Unblocked." in resp.text and site.saved() == UNCHANGED
+
+
+@pytest.mark.parametrize("user_id", [OPERATOR, "", "12", "not-an-id", "7" * 22, "\u0667" * 18])
+async def test_block_refuses_operators_and_bad_ids(user_id: str) -> None:
+    site = Site()
+    resp = await site.client.post(PATH, data=press(await site.session(), "block", user_id))
+    assert "nothing changed" in resp.text and site.saved() == UNCHANGED
+
+
+@pytest.mark.parametrize(("action", "id_"), [("remove", WAITING), ("remove", STRANGER), ("unblock", APPROVED), ("approve", APPROVED)])
+async def test_each_button_only_touches_its_own_list(action: str, id_: str) -> None:
+    site = Site()
+    site.store.add(COLLECTION, APPROVED, "2026-12-16", "Old server")
+    site.store.add(BLOCKED_USERS, STRANGER, "2026-12-16")
+    before = site.saved()
+    resp = await site.client.post(PATH, data=press(await site.session(), action, id_))
+    assert "nothing changed" in resp.text and site.saved() == before
+
+
+@pytest.mark.parametrize("action", ["remove", "block", "unblock", "refresh"])
+async def test_new_buttons_need_a_listed_operator(action: str) -> None:
+    site = Site()
+    site.store.add(COLLECTION, APPROVED, "2026-12-16", "Old server")
+    site.store.add(BLOCKED_USERS, STRANGER, "2026-12-16")
+    before, session = site.saved(), await site.session()
+    id_ = APPROVED if action == "remove" else STRANGER
+    assert (await site.browser().post(PATH, data=press(session, action, id_))).status_code == 400  # another browser
+    site.admin._operators = frozenset({"700000000000000039"})
+    resp = await site.client.post(PATH, data=press(session, action, id_))
+    assert resp.status_code == 403 and site.saved() == before and "Old server" not in resp.text
+
+
+class FakeLogs:
+    """CloudWatch Logs Insights, answering each query by what it groups on."""
+
+    def __init__(self, today: str, status: str = "Complete") -> None:
+        self.today, self.status, self.started = today, status, []  # type: ignore[var-annotated]
+
+    def start_query(self, **kw: Any) -> dict[str, str]:
+        self.started.append(kw)
+        return {"queryId": str(len(self.started) - 1)}
+
+    def get_query_results(self, *, queryId: str) -> dict[str, Any]:
+        query = self.started[int(queryId)]["queryString"]
+        counts = {"calls": "1200", "people": "3", "refused": "2", "errors": "1"}
+        rows = [counts]
+        if "by ServerId" in query:
+            rows = [{**counts, "ServerId": APPROVED, "last_used": "2026-12-16 10:11:12.000"}, {**counts, "ServerId": NEVER_ASKED}]
+        elif "by Tool" in query:
+            rows = [{**counts, "Tool": "read_<b>messages"}]
+        elif "bin(1d)" in query:
+            rows = [{**counts, "day": f"{self.today} 00:00:00.000"}]
+        return {"status": self.status, "results": [[{"field": k, "value": v} for k, v in r.items()] for r in rows]}
+
+
+async def test_usage_is_shown_to_operators_only() -> None:
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    logs = FakeLogs(today)
+    site = Site(logs=logs)
+    site.store.add(COLLECTION, APPROVED, "2026-12-16", "Old <server>")
+    assert "Usage</h2>" not in (await site.client.get(PATH)).text and logs.started == []
+    page = (await site.sign_in()).text
+    assert "<dd>1,200</dd>" in page and "2026-12-16 10:11" in page and f"{today}<span class='track'" in page
+    assert "Old &lt;server&gt; <span" in page and f"No name (not approved now) <span class='status'>{NEVER_ASKED}" in page
+    assert "read_&lt;b&gt;messages" in page
+    assert page.count("scope='row'") == 7 + 2 + 1  # quiet days are listed too
+    assert len(logs.started) == 4 and all(q["logGroupName"] == "g" for q in logs.started)
+    await site.sign_in()
+    assert len(logs.started) == 4  # kept for a minute
+    stranger = Site(user_id=STRANGER, logs=FakeLogs(today))
+    assert "Usage</h2>" not in (await stranger.sign_in()).text
+
+
+async def test_approvals_work_when_usage_fails() -> None:
+    site = Site(logs=FakeLogs("2026-12-16", status="Failed"))
+    page = await site.sign_in()
+    assert page.status_code == 200 and "couldn't be loaded" in page.text and WAITING in page.text

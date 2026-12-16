@@ -145,7 +145,7 @@ Either way, a daily job (`discord-mcp-cleanup`) makes the bot leave any server t
 you deploy, allow the server before the first run. If you revoke a server later, the bot leaves at the next
 run, because the 7 days count from when it joined.
 
-To approve servers on a web page, also set `OperatorUserIds` to your Discord user ID (in Discord, turn on
+To approve servers, block people and see usage on a web page, also set `OperatorUserIds` to your Discord user ID (in Discord, turn on
 **Developer Mode**, right-click your name and choose **Copy User ID**; separate several with commas). The output
 then shows `AdminUrl`. Deploy again with `AdminBaseUrl=<AdminUrl without the trailing slash>`, and add
 `ADMIN_BASE_URL/callback` to the Discord redirects. Only those accounts can use the page, so turn on two-factor
@@ -184,8 +184,8 @@ $0.40 a month for the secret plus a few cents.
 
 ### Approve servers and block people
 
-If you set `OperatorUserIds`, open `AdminUrl`, sign in with Discord and use **Approve** or **Decline**.
-Revoking a server and blocking people is done with the script, which also does everything the page does.
+If you set `OperatorUserIds`, open `AdminUrl`, sign in with Discord. You can approve or decline
+requests, remove approved servers, block or unblock people, and see usage. The script below does the same, except usage.
 
 Run these with your own AWS credentials, with `AWS_REGION` set to the region you deployed to.
 Changes take effect within a minute.
@@ -208,9 +208,10 @@ When `AllowedGuildIds` is set, that list is used instead, and approvals and bloc
 
 ### See who is using it
 
-The deploy creates a CloudWatch dashboard named `discord-mcp-usage`. It lists the servers using the
+The operator page has a **Usage** section. If you don't have the page, the deploy creates a CloudWatch dashboard named
+`discord-mcp-usage` instead. Both list the servers using the
 connector by server ID, with calls, people, denied calls and errors for each, plus daily totals and calls
-per tool. Per-server figures come from the logs, so they go back 30 days. Server names, message content and search terms are never logged, so they don't appear there.
+per tool. Per-server figures come from the logs, so they go back 30 days. Server names, message content and search terms are never logged. The page adds server names from your approvals list.
 Calls to servers you haven't approved, or that are age-restricted, count in the overall totals only.
 
 ## Settings
@@ -224,6 +225,7 @@ Calls to servers you haven't approved, or that are age-restricted, count in the 
 | `DISCORD_MCP_REQUESTS_TOPIC_ARN` | Optional SNS topic for access request notices (the deploy sets it) |
 | `DISCORD_MCP_ADMIN_BASE_URL` | Optional public URL of the operator page, no trailing slash |
 | `DISCORD_MCP_OPERATOR_USER_IDS` | Discord user IDs that may use the operator page |
+| `DISCORD_MCP_USAGE_LOG_GROUP` | Log group the operator page counts usage from (the deploy sets it) |
 | `DISCORD_MCP_SECRET_ID` | Secrets Manager secret name (default `discord-mcp`) |
 
 ## Development

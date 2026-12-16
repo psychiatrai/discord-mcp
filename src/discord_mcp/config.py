@@ -57,6 +57,8 @@ REQUESTS_TOPIC_ARN: str = os.environ.get("DISCORD_MCP_REQUESTS_TOPIC_ARN", "")
 # slash, and the Discord user IDs that may use it. With no IDs, there is no page.
 ADMIN_BASE_URL: str = os.environ.get("DISCORD_MCP_ADMIN_BASE_URL", "")
 OPERATOR_USER_IDS: frozenset[str] = _ids(os.environ.get("DISCORD_MCP_OPERATOR_USER_IDS", ""))
+# The public server's log group, which the operator page counts usage from. Empty hides the usage section.
+USAGE_LOG_GROUP: str = os.environ.get("DISCORD_MCP_USAGE_LOG_GROUP", "")
 
 # Secrets Manager secret holding the JSON keys listed in app_secrets.py.
 SECRET_ID: str = os.environ.get("DISCORD_MCP_SECRET_ID", "discord-mcp")

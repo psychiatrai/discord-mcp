@@ -123,7 +123,7 @@ NOTE = (
 )
 
 
-def _page(title: str, body: str, status: int = 200, note: str = NOTE) -> HTMLResponse:
+def _page(title: str, body: str, status: int = 200, note: str = NOTE, css: str = "") -> HTMLResponse:
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(title)}</title>
@@ -133,7 +133,7 @@ h1{{font-size:1.5rem}} .btn{{display:inline-block;background:#3f4fbf;color:#fff;
 .btn.plain{{background:#fff;color:#3f4fbf;outline:1px solid #3f4fbf;outline-offset:-1px}} h2{{font-size:1.15rem;margin-top:2rem}}
 label{{display:block;margin:.5rem 0}} fieldset{{border:1px solid #cbd2d9;border-radius:6px;margin:1rem 0}}
 .status{{color:#52606d;font-size:.9rem}} .note{{color:#52606d;font-size:.9rem;margin-top:2rem}}
-</style></head><body>{body}
+{css}</style></head><body>{body}
 <p class="note">{html.escape(note, quote=False)}</p>
 </body></html>"""
     return HTMLResponse(doc, status_code=status, headers=SECURITY_HEADERS)

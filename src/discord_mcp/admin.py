@@ -1,4 +1,4 @@
-"""Operator page: see which servers asked for access, and approve or decline them.
+"""Operator page: approve or remove servers, block people, and see usage, all in one place.
 
 Runs as its own function with its own URL and its own permissions, so the public server still can't
 approve anything (template.yaml denies it). Only the Discord accounts in DISCORD_MCP_OPERATOR_USER_IDS
@@ -6,10 +6,12 @@ can use it; with none set, it doesn't start.
 
 1. The operator signs in with Discord (identify only). The token is used once and never stored.
 2. Their user ID must be on the list. It's checked again on every button press.
-3. They can only approve or decline a server that is waiting. Revoking a server and blocking people
-   stay in scripts/approve_server.py.
+3. They can only approve or decline a server that is waiting, remove one that is approved, and block or
+   unblock a person. They can't block an operator.
 
-Logs hold server IDs and the operator's own user ID. The session is a signed value that lasts 15
+Usage figures are counts worked out from the public server's logs (usage_report.py).
+
+Logs hold the ID acted on and the operator's own user ID. The session is a signed value that lasts 15
 minutes and only works with the cookie of the browser that signed in.
 """
 
@@ -19,6 +21,7 @@ import asyncio
 import datetime
 import html
 import logging
+import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -33,17 +36,36 @@ from starlette.responses import HTMLResponse, Response
 from starlette.routing import Route
 
 from discord_mcp.about import AboutNote
-from discord_mcp.approvals import COLLECTION, REQUESTS, DynamoDBApprovals
+from discord_mcp.approvals import BLOCKED_USERS, COLLECTION, REQUESTS, DynamoDBApprovals
 from discord_mcp.config import SELF_HOSTED_ABOUT, url_path
 from discord_mcp.request_access import API, AUTHORIZE, SESSION_SECONDS, Signer, _page, _same
+from discord_mcp.usage_report import DAILY_ROWS, DAYS, Report, Row, UsageReport
 
 log = logging.getLogger("discord_mcp")
 
 PATH = "/"
 CALLBACK = "/callback"
 COOKIE = "__Host-admin"  # the prefix makes browsers insist on HTTPS and this exact host
-TITLE = "Server approvals"
+TITLE = "Connector admin"
 NOTE = "Only for the people who run this connector."
+NOTHING_CHANGED = "That entry isn't on the list any more, or the ID isn't valid, so nothing changed."
+DISCORD_ID = re.compile(r"[0-9]{15,21}")
+# Button: the list the entry must be on (it leaves that list), and what to say afterwards.
+FROM_LIST = {
+    "approve": (REQUESTS, "Approved. It takes effect within a minute."),
+    "decline": (REQUESTS, "Declined."),
+    "remove": (COLLECTION, "Removed. It takes effect within a minute."),
+    "unblock": (BLOCKED_USERS, "Unblocked. It takes effect within a minute."),
+}
+CSS = """h3{font-size:1rem;margin:1.5rem 0 .5rem} li{margin:.75rem 0} li form{display:inline} ul{padding-left:1.25rem}
+summary{cursor:pointer;color:#3f4fbf;padding:.25rem 0} input[name=id]{font:inherit;padding:.5rem;border:1px solid #7b8794;border-radius:6px}
+.tiles{display:flex;flex-wrap:wrap;gap:.75rem;margin:1rem 0} .tiles div{flex:1 1 5rem;border:1px solid #cbd2d9;border-radius:6px;padding:.6rem .75rem}
+dt{color:#52606d;font-size:.9rem} dd{margin:0;font-size:1.5rem;font-weight:600}
+.scroll{overflow-x:auto} table{border-collapse:collapse;width:100%;font-size:.9rem;font-variant-numeric:tabular-nums}
+th,td{padding:.45rem .5rem;border-bottom:1px solid #e4e7eb;text-align:right;white-space:nowrap} th:first-child{text-align:left;white-space:normal;width:40%}
+tbody th{font-weight:400} thead th{color:#52606d;font-weight:600}
+.track{display:block;height:8px;margin-top:.25rem} .bar{display:block;height:8px;min-width:2px;background:#3f4fbf;border-radius:0 4px 4px 0}
+"""
 
 
 class Admin:
@@ -56,6 +78,7 @@ class Admin:
         signing_key: str,
         operators: frozenset[str],
         store: DynamoDBApprovals,
+        usage: UsageReport | None = None,
         http: httpx.AsyncClient | None = None,
     ) -> None:
         self._client_id = client_id
@@ -68,6 +91,7 @@ class Admin:
         self._signer = Signer(signing_key, purpose="admin")
         self._operators = operators
         self._store = store
+        self._usage = usage
         self._http = http or httpx.AsyncClient(timeout=15)
 
     async def start(self, request: Request) -> Response:
@@ -84,7 +108,7 @@ class Admin:
             }
         )
         body = (
-            f"<h1>{TITLE}</h1><p>Approve or decline Discord servers that asked to use the connector.</p>"
+            f"<h1>{TITLE}</h1><p>Approve servers, see usage and block people.</p>"
             f'<p><a class="btn" href="{html.escape(url)}">Sign in with Discord</a></p>'
         )
         resp = _page(TITLE, body, note=NOTE)
@@ -117,22 +141,38 @@ class Admin:
         session = self._read(request, token, "session")
         if not session:
             return self._error("This page expired. Please sign in again.")
-        user_id = str(session.get("u"))
-        if user_id not in self._operators:
+        operator = str(session.get("u"))
+        if operator not in self._operators:
             return self._error("This Discord account can't use this page.", 403)
-        action, gid = str(form.get("action", "")), str(form.get("server_id", ""))
-        if action not in ("approve", "decline"):
-            return self._error("Please use the Approve or Decline button.")
-        waiting = dict(await asyncio.to_thread(self._store.list_entries, REQUESTS))
-        if gid not in waiting:
-            return await self._list(token, "That server isn't waiting any more, so nothing changed.")
+        action, id_ = str(form.get("action", "")), str(form.get("id", "")).strip()
+        if action == "refresh":
+            return await self._list(token)
+        if action == "block":
+            message = await self._block(id_)
+        elif action in FROM_LIST:
+            message = await self._from_list(action, id_)
+        else:
+            return self._error("Please use one of the buttons on the page.")
+        if message:
+            log.info("admin %s id=%s user=%s", action, id_, operator)
+        return await self._list(token, message or NOTHING_CHANGED)
+
+    async def _from_list(self, action: str, id_: str) -> str | None:
+        """Act on an entry that is on the matching list right now; None when it isn't."""
+        collection, done = FROM_LIST[action]
+        listed = dict(await asyncio.to_thread(self._store.list_entries, collection))
+        if id_ not in listed:
+            return None
         if action == "approve":
-            today = datetime.date.today().isoformat()
-            await asyncio.to_thread(self._store.add, COLLECTION, gid, today, waiting[gid])
-        await asyncio.to_thread(self._store.remove, REQUESTS, gid)
-        log.info("admin %s server=%s user=%s", action, gid, user_id)
-        done = "Approved. It takes effect within a minute." if action == "approve" else "Declined."
-        return await self._list(token, f"{waiting[gid] or gid}: {done}")
+            await asyncio.to_thread(self._store.add, COLLECTION, id_, _today(), listed[id_])
+        await asyncio.to_thread(self._store.remove, collection, id_)
+        return f"{listed[id_] or id_}: {done}"
+
+    async def _block(self, id_: str) -> str | None:
+        if not DISCORD_ID.fullmatch(id_) or id_ in self._operators:
+            return None
+        await asyncio.to_thread(self._store.add, BLOCKED_USERS, id_, _today())
+        return f"{id_}: Blocked. It takes effect within a minute."
 
     # --- helpers ---
     def _error(self, message: str, status: int = 400) -> HTMLResponse:
@@ -160,37 +200,77 @@ class Admin:
         return data
 
     async def _list(self, session: str, message: str = "") -> Response:
-        waiting, approved = await asyncio.gather(
+        waiting, approved, blocked, usage = await asyncio.gather(
             asyncio.to_thread(self._store.list_entries, REQUESTS),
             asyncio.to_thread(self._store.list_entries, COLLECTION),
+            asyncio.to_thread(self._store.list_entries, BLOCKED_USERS),
+            self._usage_section(),
         )
-        rows = "".join(
-            f'<form method="post" action="{self.path}"><fieldset><legend>{html.escape(name or "No name")}</legend>'
-            f'<p class="status">Server ID {html.escape(gid)}</p>'
-            f'<input type="hidden" name="session" value="{html.escape(session)}">'
-            f'<input type="hidden" name="server_id" value="{html.escape(gid)}">'
-            '<button class="btn" name="action" value="approve">Approve</button> '
-            '<button class="btn plain" name="action" value="decline">Decline</button></fieldset></form>'
+
+        def form(inner: str, id_: str = "") -> str:
+            hidden = f'<input type="hidden" name="id" value="{html.escape(id_)}">' if id_ else ""
+            return (
+                f'<form method="post" action="{self.path}">'
+                f'<input type="hidden" name="session" value="{html.escape(session)}">{hidden}{inner}</form>'
+            )
+
+        def button(action: str, text: str, style: str = "btn plain") -> str:
+            return f'<button class="{style}" name="action" value="{action}">{text}</button>'
+
+        def label(id_: str, name: str) -> str:
+            return f"{html.escape(name or 'No name')} <span class='status'>{html.escape(id_)}</span>"
+
+        requests = "".join(
+            f"<fieldset><legend>{html.escape(name or 'No name')}</legend><p class='status'>Server ID {html.escape(gid)}</p>"
+            + form(button("approve", "Approve", "btn") + " " + button("decline", "Decline"), gid)
+            + "</fieldset>"
             for gid, name in waiting
         )
-        done = "".join(
-            f"<li>{html.escape(name or 'No name')} <span class='status'>{html.escape(gid)}</span></li>"
+        # Removing takes two steps: open the row, read what happens, then press the button.
+        servers = "".join(
+            f"<li>{label(gid, name)}<details><summary>Remove</summary><p>Claude stops working there within a minute, and "
+            "the bot leaves at the next daily clean-up if it joined over 7 days ago. To come back, they must ask again.</p>"
+            + form(button("remove", "Remove this server"), gid)
+            + "</details></li>"
             for gid, name in approved
+        )
+        people = "".join(
+            f"<li><span>{html.escape(uid)}</span> {form(button('unblock', 'Unblock'), uid)}</li>" for uid, _ in blocked
         )
         body = (
             f"<h1>{TITLE}</h1>"
             + (f'<p role="status"><strong>{html.escape(message)}</strong></p>' if message else "")
-            + "<h2>Waiting</h2>"
+            + form(button("refresh", "Refresh"))
+            + "<h2>Waiting for approval</h2>"
             + (
-                "<p>Approve only servers you recognise or have checked. They mustn't be age-restricted, aimed at "
-                "children, or let the bot into channels with health or other sensitive information.</p>" + rows
-                if rows
+                "<p>Approve only servers you recognise or have checked. They mustn't be age-restricted or aimed at "
+                "children, or let the bot into channels with adult content, gore, gambling, dangerous or regulated "
+                "goods, or health or other sensitive information.</p>" + requests
+                if requests
                 else "<p>No servers are waiting.</p>"
             )
-            + "<h2>Approved</h2>"
-            + (f"<ul>{done}</ul>" if done else "<p>No servers are approved yet.</p>")
+            + "<h2>Approved servers</h2>"
+            + (f"<ul>{servers}</ul>" if servers else "<p>No servers are approved yet.</p>")
+            + _usage_html(usage, {**dict(waiting), **dict(approved)}, {gid for gid, _ in approved})
+            + "<h2>Blocked people</h2><p>Block someone after a misuse report. They can't use the connector in any server.</p>"
+            + (f"<ul>{people}</ul>" if people else "<p>Nobody is blocked.</p>")
+            + form(
+                '<label for="block-id">Discord user ID</label>'
+                '<input id="block-id" name="id" inputmode="numeric" pattern="[0-9]{15,21}" required '
+                'title="A Discord user ID: 15 to 21 digits" autocomplete="off"> ' + button("block", "Block")
+            )
         )
-        return _page(TITLE, body, note=NOTE)
+        return _page(TITLE, body, note=NOTE, css=CSS)
+
+    async def _usage_section(self) -> Report | str:
+        """The figures, or a line saying why there are none. Approvals keep working either way."""
+        if not self._usage:
+            return ""
+        try:
+            return await self._usage.get()
+        except Exception as exc:
+            log.error("usage figures failed: %s", type(exc).__name__)
+            return "The usage figures couldn't be loaded. Press Refresh to try again."
 
     async def _sign_in(self, code: str) -> str:
         resp = await self._http.post(
@@ -203,6 +283,61 @@ class Admin:
         user = await self._http.get(f"{API}/users/@me", headers={"Authorization": f"Bearer {token}"})
         user.raise_for_status()
         return str(user.json()["id"])
+
+
+def _today() -> str:
+    return datetime.date.today().isoformat()
+
+
+def _table(head: str, rows: list[Row], cells: Callable[[Row], str], extra: str = "") -> str:
+    body = "".join(
+        f"<tr><th scope='row'>{cells(r)}</th><td>{r.calls:,}</td><td>{r.people:,}</td><td>{r.refused:,}</td>"
+        f"<td>{r.errors:,}</td>" + (f"<td>{html.escape(r.last_used)}</td>" if extra else "") + "</tr>"
+        for r in rows
+    )
+    return (
+        f"<div class='scroll' tabindex='0' role='region' aria-label='{head}'><table><thead><tr><th scope='col'>{head}</th>"
+        "<th scope='col'>Calls</th><th scope='col'>People</th><th scope='col'>Refused</th><th scope='col'>Errors</th>"
+        + (f"<th scope='col'>{extra}</th>" if extra else "")
+        + f"</tr></thead><tbody>{body}</tbody></table></div>"
+    )
+
+
+def _usage_html(usage: Report | str, names: dict[str, str], approved: set[str]) -> str:
+    if not usage:
+        return ""
+    if isinstance(usage, str):
+        return f"<h2>Usage</h2><p>{usage}</p>"
+    total = usage.total
+    tiles = "".join(
+        f"<div><dt>{name}</dt><dd>{value:,}</dd></div>"
+        for name, value in (
+            ("Calls", total.calls), ("People", total.people), ("Servers", len(usage.servers)),
+            ("Refused", total.refused), ("Errors", total.errors),
+        )
+    )
+    most = max((d.calls for d in usage.days), default=0) or 1
+
+    def day(row: Row) -> str:
+        bar = f"<span class='bar' style='width:{row.calls / most * 100:.0f}%'></span>" if row.calls else ""
+        return f"{html.escape(row.label)}<span class='track' aria-hidden='true'>{bar}</span>"
+
+    def server(row: Row) -> str:
+        note = "" if row.label in approved else " (not approved now)"
+        return f"{html.escape(names.get(row.label) or 'No name')}{note} <span class='status'>{html.escape(row.label)}</span>"
+
+    return (
+        f"<h2>Usage</h2><p>The last {DAYS} days. Times and days are in UTC.</p><dl class='tiles'>{tiles}</dl>"
+        + f"<h3>Last {DAILY_ROWS} days</h3>" + _table("Day", usage.days, day)
+        + (
+            "<h3>By server</h3>" + _table("Server", usage.servers, server, "Last used")
+            + "<h3>By tool</h3>" + _table("Tool", usage.tools, lambda r: html.escape(r.label))
+            if usage.tools
+            else ""
+        )
+        + "<p class='status'>Refused means no access, a limit or a request that wasn't valid. Calls that name no "
+        "approved server count only in the totals, by day and by tool.</p>"
+    )
 
 
 def build(admin: Admin, about: str = SELF_HOSTED_ABOUT) -> Starlette:
@@ -234,6 +369,7 @@ def create_app() -> Starlette:
             signing_key=secret.jwt_signing_key,
             operators=config.OPERATOR_USER_IDS,
             store=DynamoDBApprovals(config.DYNAMODB_TABLE, config.AWS_REGION),
+            usage=UsageReport(config.USAGE_LOG_GROUP, config.AWS_REGION) if config.USAGE_LOG_GROUP else None,
         ),
         about=config.about(config.ADMIN_BASE_URL),
     )

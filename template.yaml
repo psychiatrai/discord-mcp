@@ -22,7 +22,7 @@ Parameters:
   OperatorUserIds:
     Type: String
     Default: ""
-    Description: Optional comma-separated Discord user IDs that may approve servers on the operator page. Empty means no page.
+    Description: Optional comma-separated Discord user IDs that may use the operator page (approvals, blocks and usage). Empty means no page.
     AllowedPattern: "^([0-9]{15,21}(, *[0-9]{15,21})*)?$"
   AdminBaseUrl:
     Type: String
@@ -53,6 +53,7 @@ Conditions:
   HasAdminPage: !And
     - !Not [!Equals [!Ref OperatorUserIds, ""]]
     - !Equals [!Ref AllowedGuildIds, ""]  # with a fixed list, there is nothing to approve
+  NoAdminPage: !Not [!Condition HasAdminPage]
   HasOperatorEmail: !Not [!Equals [!Ref OperatorEmail, ""]]
 
 Resources:
@@ -161,7 +162,8 @@ Resources:
               Resource: !Ref AccessRequestsTopic
 
   # The operator page (admin.py). A separate function, so approving stays out of the public server's reach.
-  # It can list requests and approvals, approve a server and clear a request. It can't revoke or block.
+  # It can change only the lists of requests, approved servers and blocked people, never sign-in records, and
+  # count usage from the public server's logs.
   AdminLogGroup:
     Type: AWS::Logs::LogGroup
     Condition: HasAdminPage
@@ -192,6 +194,7 @@ Resources:
           DISCORD_MCP_OPERATOR_USER_IDS: !Ref OperatorUserIds
           DISCORD_MCP_TABLE: !Ref OAuthTable
           DISCORD_MCP_SECRET_ID: discord-mcp
+          DISCORD_MCP_USAGE_LOG_GROUP: !Ref LogGroup
           PYTHONPATH: /var/task
       FunctionUrlConfig:
         AuthType: NONE  # the page checks the Discord sign-in against OperatorUserIds
@@ -205,7 +208,7 @@ Resources:
               Resource: !GetAtt OAuthTable.Arn
               Condition:
                 ForAllValues:StringEquals:
-                  dynamodb:LeadingKeys: [approved-server, server-request]
+                  dynamodb:LeadingKeys: [approved-server, server-request, blocked-user]
                 "Null":
                   dynamodb:LeadingKeys: "false"
             - Effect: Allow
@@ -213,7 +216,7 @@ Resources:
               Resource: !GetAtt OAuthTable.Arn
               Condition:
                 ForAllValues:StringEquals:
-                  dynamodb:LeadingKeys: [approved-server]
+                  dynamodb:LeadingKeys: [approved-server, blocked-user]
                 "Null":
                   dynamodb:LeadingKeys: "false"
             - Effect: Allow
@@ -221,9 +224,15 @@ Resources:
               Resource: !GetAtt OAuthTable.Arn
               Condition:
                 ForAllValues:StringEquals:
-                  dynamodb:LeadingKeys: [server-request]
+                  dynamodb:LeadingKeys: [server-request, approved-server, blocked-user]
                 "Null":
                   dynamodb:LeadingKeys: "false"
+            - Effect: Allow
+              Action: logs:StartQuery
+              Resource: !GetAtt LogGroup.Arn
+            - Effect: Allow
+              Action: logs:GetQueryResults  # AWS has no per-log-group limit for this one
+              Resource: "*"
 
   # Optional: our own host name in front of both functions. The host may carry other connectors later, and
   # sits beside other sites on the same domain, so only this connector's paths and cookies get through.
@@ -361,10 +370,12 @@ Resources:
                 "Null":
                   dynamodb:LeadingKeys: "false"  # ForAllValues alone also passes when the key is missing
 
+  # Only without the operator page, which shows the same figures.
   # Usage totals for the operator: counts by tool and by server ID, active people per server.
   # Built from the counts each call writes; no message content or server name is ever logged.
   UsageDashboard:
     Type: AWS::CloudWatch::Dashboard
+    Condition: NoAdminPage
     Properties:
       DashboardName: discord-mcp-usage
       DashboardBody: !Sub |
@@ -383,9 +394,10 @@ Resources:
               "title": "Calls per server and tool",
               "region": "${AWS::Region}", "view": "table",
               "query": "SOURCE '${LogGroup}' | filter event = 'tool_call' and ispresent(ServerId) | stats count(*) as calls by ServerId, Tool | sort calls desc"}},
-            {"type": "metric", "x": 0, "y": 14, "width": 12, "height": 6, "properties": {
-              "title": "Calls by tool and outcome", "region": "${AWS::Region}", "stat": "Sum", "period": 86400,
-              "metrics": [[{"expression": "SEARCH('{DiscordMCP,Tool,Outcome} MetricName=\"Calls\"', 'Sum', 86400)", "id": "e1"}]]}},
+            {"type": "log", "x": 0, "y": 14, "width": 12, "height": 6, "properties": {
+              "title": "Calls by tool and outcome",
+              "region": "${AWS::Region}", "view": "table",
+              "query": "SOURCE '${LogGroup}' | filter event = 'tool_call' | stats count(*) as calls by Tool, Outcome | sort calls desc"}},
             {"type": "log", "x": 12, "y": 14, "width": 12, "height": 6, "properties": {
               "title": "Calls per server and day",
               "region": "${AWS::Region}", "view": "table",

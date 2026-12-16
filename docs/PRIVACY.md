@@ -1,6 +1,6 @@
 # Privacy policy: hosted Discord reader for Claude
 
-*Draft. Effective date: [date]. Operator: [operator legal name] ("we"). Contact: [privacy email].*
+*Draft. Effective date: [date]. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
 
 This policy covers only the hosted service at [service URL]. If you run your own copy, you're the operator.
 
@@ -36,7 +36,7 @@ asked to read it.
 
 - **Stop access now:** disconnect the connector in Claude, or remove the app under Discord
   **User Settings > Authorized Apps**. A server admin can remove the bot to stop access for everyone.
-- **Delete your sign-in records sooner, or ask what we hold:** email [privacy email] with your Discord user ID.
+- **Delete your sign-in records sooner, or ask what we hold:** email info@psychiatr.ai with your Discord user ID.
   We reply within 30 days. Depending on where you live (for example under the GDPR or the UK GDPR) you also
   have rights to access, correct, object and complain to your data-protection authority.
 - **Legal basis (GDPR):** providing the service you asked for (contract), and security logging

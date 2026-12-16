@@ -134,3 +134,32 @@ async def test_discord_outage_is_not_reported_as_no_access(monkeypatch, name, to
         with pytest.raises(ToolError, match="isn't answering right now") as exc:
             await c.call_tool(tool, args)
     assert "secret" not in str(exc.value) and outcomes == ["error"]
+
+
+async def test_change_stream_is_refused_instead_of_held_open(mcp) -> None:
+    """Claude asks for a live "tools changed" stream. Held open, it would fill a Lambda slot until the timeout."""
+    import asyncio
+
+    import httpx
+    from mcp.types import CLIENT_CAPABILITIES_META_KEY, PROTOCOL_VERSION_META_KEY
+
+    version = "2026-07-28"
+    app = mcp.http_app(path="/mcp", stateless_http=True, json_response=True)
+
+    async def call(c: httpx.AsyncClient, method: str, params: dict[str, object]) -> dict:
+        meta = {PROTOCOL_VERSION_META_KEY: version, CLIENT_CAPABILITIES_META_KEY: {}}
+        resp = await c.post(
+            "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": {**params, "_meta": meta}},
+            headers={"accept": "application/json, text/event-stream", "mcp-protocol-version": version, "mcp-method": method},
+        )
+        data = [line[5:] for line in resp.text.splitlines() if line.startswith("data:")]
+        return json.loads(data[-1] if data else resp.text)
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as c:
+            tools = await call(c, "tools/list", {})
+            assert len(tools["result"]["tools"]) == 7
+            answer = await asyncio.wait_for(
+                call(c, "subscriptions/listen", {"notifications": {"toolsListChanged": True}}), timeout=5
+            )
+    assert answer["error"]["code"] == -32601  # method not found

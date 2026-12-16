@@ -12,6 +12,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, TypeVar
 
+import fastmcp
 import httpx
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -58,6 +59,9 @@ Recorder = Callable[[str, str, str | None, str | None], None]
 
 
 def build(reader: Reader, auth: AuthProvider | None, record: Recorder = usage.record) -> FastMCP:
+    # Our tools never change while running, so don't offer a live "tools changed" stream. Claude would hold
+    # it open, and on Lambda each one fills a slot until the 60-second timeout. Read when FastMCP is created.
+    fastmcp.settings.enable_subscriptions_listen = False
     mcp = FastMCP(
         "Claude connector for Discord (unofficial, by psychiatrai)",
         instructions=INSTRUCTIONS,

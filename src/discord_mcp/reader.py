@@ -1,4 +1,4 @@
-"""Read-only access to Discord, checked on the server for every call.
+"""Access to Discord, checked on the server for every call.
 
 A person can read (or post in) a channel only when all of these hold:
 - the channel is in a server (no DMs, no group DMs),
@@ -8,7 +8,7 @@ A person can read (or post in) a channel only when all of these hold:
   (or send messages there, for posting), computed from Discord's own roles and
   permission overwrites at the time of the call.
 Posting also needs the bot to have Send Messages there, which Discord enforces; server
-admins opt in per channel by granting it.
+admins opt in per channel by granting it. People under a Discord timeout can't post.
 Private threads are never readable. Nothing is cached or stored.
 """
 
@@ -16,14 +16,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
-from collections import defaultdict, deque
+from datetime import UTC, datetime
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
 from discord_mcp.discord_api import DiscordClient, DiscordError, NotFound
 from discord_mcp.permissions import POST, POST_IN_THREAD, READ, can_read, channel_permissions, has
+from discord_mcp.rate_limit import MemoryRateLimiter, RateLimited, RateLimiter
 
 log = logging.getLogger("discord_mcp")
 
@@ -46,6 +46,17 @@ class AccessDenied(Exception):
         super().__init__("That isn't available to you through this connector.")
 
 
+def _timed_out(member: dict[str, Any]) -> bool:
+    """True while a moderator's timeout is active. Unreadable values count as timed out."""
+    until = member.get("communication_disabled_until")
+    if not until:
+        return False
+    try:
+        return datetime.fromisoformat(str(until)) > datetime.now(UTC)
+    except ValueError:
+        return True
+
+
 def snowflake(value: str) -> str:
     if not value.isdigit() or not 15 <= len(value) <= 21:
         raise AccessDenied()
@@ -62,7 +73,7 @@ class Reader:
         max_scan: int = 1000,
         max_chars: int = 4000,
         max_servers: int = 100,
-        posts_per_minute: int = 10,
+        rate_limiter: RateLimiter | None = None,
     ) -> None:
         self._client = client
         self._allowed_guilds = frozenset(allowed_guild_ids)
@@ -70,9 +81,7 @@ class Reader:
         self._max_scan = max_scan
         self._max_chars = max_chars
         self._max_servers = max_servers
-        self._posts_per_minute = posts_per_minute
-        # Timestamps only, per user ID, held in memory for 60 seconds. No content.
-        self._recent_posts: defaultdict[str, deque[float]] = defaultdict(deque)
+        self._rate_limiter: RateLimiter = rate_limiter or MemoryRateLimiter(10)
 
     def _guild_allowed(self, guild_id: str | None) -> bool:
         if not guild_id:
@@ -139,6 +148,9 @@ class Reader:
         if post:
             needed = POST_IN_THREAD if ctype in PUBLIC_THREAD_TYPES else POST
         guild, member, _ = await self._guild_context(guild_id, caller.user_id)
+        if post and _timed_out(member):
+            log.info("denied user=%s channel=%s reason=timeout", caller.user_id, channel_id)
+            raise AccessDenied()
         if not has(self._perms(guild, member, caller.user_id, base), needed):
             log.info("denied user=%s channel=%s reason=permissions", caller.user_id, channel_id)
             raise AccessDenied()
@@ -283,15 +295,6 @@ class Reader:
         log.info("search_recent user=%s channel=%s scanned=%d hits=%d", caller.user_id, channel_id, seen, len(found))
         return [self._format(m) for m in found]
 
-    def _rate_limit(self, user_id: str) -> None:
-        now = time.monotonic()
-        recent = self._recent_posts[user_id]
-        while recent and now - recent[0] > 60:
-            recent.popleft()
-        if len(recent) >= self._posts_per_minute:
-            raise ValueError("Too many posts in a minute. Please wait a moment.")
-        recent.append(now)
-
     async def post_message(
         self, channel_id: str, text: str, caller: Caller, reply_to: str | None = None
     ) -> dict[str, Any]:
@@ -300,7 +303,10 @@ class Reader:
         body = text.strip()
         if not body:
             raise ValueError("Message is empty.")
-        self._rate_limit(caller.user_id)
+        try:
+            await self._rate_limiter.hit(caller.user_id)
+        except RateLimited:
+            raise ValueError("Too many posts in a minute. Please wait a moment.") from None
         await self._check(channel_id, caller, post=True)
         content = f"{body}\n-# Posted via Claude for <@{caller.user_id}>"
         if len(content) > MAX_POST_CHARS:

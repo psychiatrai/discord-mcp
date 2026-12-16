@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from discord_mcp.rate_limit import MemoryRateLimiter
 from discord_mcp.reader import AccessDenied, Caller, Reader
 from tests.fakes import (
     BANNED_MEMBER, CLINICAL, DM, ENG, GENERAL, GUEST, MEMBER, OTHER_CH, OUTSIDER, OWNER, PRIVATE_THREAD,
@@ -20,7 +21,7 @@ def fake() -> PostingDiscord:
 
 @pytest.fixture
 def reader(fake: PostingDiscord) -> Reader:
-    return Reader(fake, posts_per_minute=3)  # type: ignore[arg-type]
+    return Reader(fake, rate_limiter=MemoryRateLimiter(3))  # type: ignore[arg-type]
 
 
 async def test_member_posts_with_attribution(reader: Reader, fake: PostingDiscord) -> None:
@@ -107,3 +108,18 @@ async def test_client_never_pings() -> None:
     body = json.loads(seen[0].content)
     assert body["allowed_mentions"] == {"parse": [], "replied_user": False}
     assert seen[0].method == "POST" and seen[0].url.path.endswith(f"/channels/{ENG}/messages")
+
+
+@pytest.mark.parametrize(
+    ("until", "denied"),
+    [("2999-01-01T00:00:00+00:00", True), ("2000-01-01T00:00:00+00:00", False), ("garbage", True), (None, False)],
+)
+async def test_timed_out_members_cannot_post_but_can_read(reader: Reader, fake: PostingDiscord, until, denied) -> None:
+    fake.members[(list(fake.guilds)[0], MEMBER)]["communication_disabled_until"] = until
+    assert await reader.read_messages(ENG, member, limit=1)
+    if denied:
+        with pytest.raises(AccessDenied):
+            await reader.post_message(ENG, "hi", member)
+        assert fake.sent == []
+    else:
+        assert await reader.post_message(ENG, "hi", member)

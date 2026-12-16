@@ -166,6 +166,8 @@ def create_app() -> Any:
             "http://127.0.0.1:*",
         ],
     )
+    from discord_mcp.rate_limit import DynamoDBRateLimiter
+
     reader = Reader(
         DiscordClient(secrets.bot_token),
         config.ALLOWED_GUILD_IDS,
@@ -173,5 +175,6 @@ def create_app() -> Any:
         max_scan=config.MAX_SEARCH_SCAN,
         max_chars=config.MAX_CONTENT_CHARS,
         max_servers=config.MAX_SERVERS_CHECKED,
+        rate_limiter=DynamoDBRateLimiter(config.DYNAMODB_TABLE, config.AWS_REGION, config.POSTS_PER_MINUTE),
     )
     return build(reader, auth).http_app(path="/mcp", stateless_http=True, json_response=True)

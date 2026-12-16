@@ -24,7 +24,8 @@ BASE_URL: str = os.environ.get("DISCORD_MCP_BASE_URL", "")
 # Self-hosters who only want their own server should set this.
 ALLOWED_GUILD_IDS: frozenset[str] = _ids(os.environ.get("DISCORD_MCP_ALLOWED_GUILD_IDS", ""))
 
-# Where FastMCP keeps OAuth sign-in records (encrypted, expiring). No message data is stored.
+# Where FastMCP keeps OAuth sign-in records (encrypted, expiring) and per-minute post counters.
+# No message data is stored.
 DYNAMODB_TABLE: str = os.environ.get("DISCORD_MCP_TABLE", "discord-mcp-oauth")
 AWS_REGION: str = os.environ.get("AWS_REGION", "us-east-1")
 
@@ -36,3 +37,4 @@ MAX_MESSAGES_PER_CALL = 100
 MAX_SEARCH_SCAN = 1000
 MAX_CONTENT_CHARS = 4000
 MAX_SERVERS_CHECKED = 100
+POSTS_PER_MINUTE = 10  # per person, shared across all running copies

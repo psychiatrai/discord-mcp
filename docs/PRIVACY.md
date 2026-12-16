@@ -3,8 +3,8 @@
 *Draft. Effective date: [date]. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
 
 An independent, open-source developer tool run by psychiatrai. It is not part of the psychiatrai mental-health
-platform or any clinic on it, handles no health or patient data, and shares no systems or data with them.
-Not affiliated with Discord or Anthropic.
+platform or any clinic on it, and has no access to their systems or patient records. It isn't meant for health
+information. Not affiliated with Discord or Anthropic.
 
 This policy covers only the hosted service at https://connectors.psychiatr.ai/discord. If you run your own copy, you're the operator.
 

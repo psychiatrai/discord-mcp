@@ -31,8 +31,8 @@ BASE_URL: str = os.environ.get("DISCORD_MCP_BASE_URL", "")
 HOSTED_HOST = "connectors.psychiatr.ai"
 HOSTED_ABOUT = (
     "An independent, open-source developer tool run by psychiatrai. It is not part of the psychiatrai "
-    "mental-health platform or any clinic on it, handles no health or patient data, and shares no systems "
-    "or data with them. Not affiliated with Discord or Anthropic."
+    "mental-health platform or any clinic on it, and has no access to their systems or patient records. "
+    "It isn't meant for health information. Not affiliated with Discord or Anthropic."
 )
 SELF_HOSTED_ABOUT = "An independent, open-source developer tool. Not affiliated with Discord or Anthropic."
 

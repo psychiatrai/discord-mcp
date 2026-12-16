@@ -1,0 +1,24 @@
+# Terms of use: hosted Discord reader for Claude
+
+*Draft. Effective date: [date]. Operator: [operator legal name] ("we"). Contact: [support email].*
+
+1. **What this is.** A free, read-only service that lets Claude read Discord channels you can already see.
+   The source code is public under the MIT licence; these terms cover only our hosted copy.
+2. **Who may use it.** Anyone who may use Discord and Claude. Server admins decide whether the bot is in
+   their server and which channels it can see. Don't use it in a server unless an admin added the bot.
+3. **Your responsibilities.** Follow Discord's Terms of Service and Community Guidelines and your Claude
+   plan's terms. Don't use the service to collect data about people, build profiles, scrape servers,
+   train AI models, or for anything unlawful. Don't try to read channels you can't see, overload the
+   service or get around its limits.
+4. **Sensitive information.** Discord isn't built for health, financial or other sensitive personal
+   information. Don't give the bot access to channels that hold it.
+5. **Privacy.** See the [privacy policy](PRIVACY.md). We don't store message content.
+6. **Availability.** We provide the service as is, without a guarantee that it will always be available
+   or error-free, and we may change limits or end it with reasonable notice. We may suspend access that
+   breaks these terms or puts the service or other people at risk.
+7. **Liability.** To the extent the law allows, we aren't liable for indirect or consequential losses,
+   and our total liability is limited to USD 100. Nothing here limits liability that can't be limited by law.
+8. **Not affiliated.** We aren't affiliated with or endorsed by Discord Inc. or Anthropic.
+9. **Changes.** We may update these terms. We'll post the new version here with a new date. Continuing to
+   use the service after that means you accept them.
+10. **Law.** [Governing law and venue, set once the operating company is chosen.]

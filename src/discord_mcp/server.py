@@ -1,0 +1,162 @@
+"""Read-only Discord MCP server for Claude custom connectors.
+
+Sign-in: Discord OAuth (identify + guilds scopes) through FastMCP's OAuth proxy, which
+gives Claude a Client ID Metadata Document / Dynamic Client Registration flow.
+Access to each channel follows the person's own Discord permissions (see reader.py).
+Logs carry IDs and counts only, never message content or search terms.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable
+from typing import Annotated, Any, TypeVar
+
+from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from fastmcp.server.auth import AuthProvider
+from fastmcp.server.dependencies import get_access_token
+from mcp.types import ToolAnnotations
+from pydantic import Field
+
+from discord_mcp.reader import AccessDenied, Caller, Reader
+
+log = logging.getLogger("discord_mcp")
+
+T = TypeVar("T")
+
+SCOPES = ["identify", "guilds"]
+RETENTION_SECONDS = 30 * 24 * 3600
+ChannelId = Annotated[str, Field(description="Channel or public thread ID")]
+READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
+
+INSTRUCTIONS = (
+    "Read-only access to Discord servers where both you and this connector's bot are members. "
+    "You only see channels you can see in Discord yourself. Start with list_servers, then "
+    "list_channels, then read_messages or search_recent."
+)
+
+
+def current_caller() -> Caller:
+    """The signed-in Discord user. Deny when there's no valid sign-in."""
+    token = get_access_token()
+    if token is None:
+        raise ToolError("Please sign in to this connector.")
+    sub = token.claims.get("sub")
+    if not sub or not token.token:
+        raise ToolError("Please sign in to this connector.")
+    return Caller(user_id=str(sub), user_token=token.token)
+
+
+def build(reader: Reader, auth: AuthProvider | None) -> FastMCP:
+    mcp = FastMCP(
+        "Discord (read-only)",
+        instructions=INSTRUCTIONS,
+        auth=auth,
+        mask_error_details=True,
+    )
+
+    async def guarded(coro: Awaitable[T]) -> T:
+        try:
+            return await coro
+        except AccessDenied as exc:
+            raise ToolError(str(exc)) from None
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def list_servers() -> list[dict[str, Any]]:
+        """List the Discord servers you can read through this connector."""
+        return await guarded(reader.list_servers(current_caller()))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def list_channels(
+        server_id: Annotated[str, Field(description="Server ID from list_servers")],
+    ) -> list[dict[str, Any]]:
+        """List channels in a server that both you and the bot can read."""
+        return await guarded(reader.list_channels(server_id, current_caller()))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def list_threads(
+        channel_id: Annotated[str, Field(description="Channel ID from list_channels")],
+        include_archived: Annotated[bool, Field(description="Also list archived public threads")] = False,
+    ) -> list[dict[str, Any]]:
+        """List public threads (or forum posts) under a channel."""
+        return await guarded(reader.list_threads(channel_id, current_caller(), include_archived))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def read_messages(
+        channel_id: ChannelId,
+        limit: Annotated[int, Field(ge=1, le=100, description="How many messages")] = 50,
+        before: Annotated[str | None, Field(description="Only messages before this message ID")] = None,
+        after: Annotated[str | None, Field(description="Only messages after this message ID")] = None,
+    ) -> list[dict[str, Any]]:
+        """Read recent messages from a channel or public thread, oldest first."""
+        return await guarded(reader.read_messages(channel_id, current_caller(), limit, before, after))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_message(
+        channel_id: ChannelId,
+        message_id: Annotated[str, Field(description="Message ID")],
+    ) -> dict[str, Any]:
+        """Fetch one message, for example the one a reply points to."""
+        return await guarded(reader.get_message(channel_id, message_id, current_caller()))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def search_recent(
+        channel_id: ChannelId,
+        query: Annotated[str, Field(min_length=1, max_length=200, description="Text to look for")],
+        scan: Annotated[int, Field(ge=1, le=1000, description="How many recent messages to scan")] = 500,
+    ) -> list[dict[str, Any]]:
+        """Find recent messages containing some text (scans history; bots have no search API)."""
+        return await guarded(reader.search_recent(channel_id, query, current_caller(), scan))
+
+    return mcp
+
+
+def create_app() -> Any:
+    """ASGI app for production (uvicorn behind the AWS Lambda Web Adapter)."""
+    from cryptography.fernet import Fernet
+    from fastmcp.server.auth.providers.discord import DiscordProvider
+    from key_value.aio.stores.dynamodb import DynamoDBStore
+    from key_value.aio.wrappers.encryption import FernetEncryptionWrapper
+
+    from discord_mcp import app_secrets, config
+    from discord_mcp.discord_api import DiscordClient
+
+    logging.basicConfig(level=logging.INFO)
+    # Library loggers stay quiet so tool arguments and payloads never reach the logs.
+    for name in ("fastmcp", "mcp", "httpx", "uvicorn"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    if not (config.DISCORD_CLIENT_ID and config.BASE_URL):
+        raise RuntimeError("DISCORD_CLIENT_ID and DISCORD_MCP_BASE_URL must be set")
+    secrets = app_secrets.load_or_env()
+
+    # Sign-in records only (client registrations, encrypted Discord tokens). Entries expire via TTL.
+    storage = FernetEncryptionWrapper(
+        DynamoDBStore(table_name=config.DYNAMODB_TABLE, region_name=config.AWS_REGION, auto_create=False),
+        fernet=Fernet(secrets.storage_encryption_key),
+    )
+    auth = DiscordProvider(
+        client_id=config.DISCORD_CLIENT_ID,
+        client_secret=secrets.client_secret,
+        base_url=config.BASE_URL,
+        required_scopes=SCOPES,
+        jwt_signing_key=secrets.jwt_signing_key,
+        client_storage=storage,
+        # Sign-in records expire: unused registrations and sessions are dropped after 30 days.
+        client_registration_ttl_seconds=RETENTION_SECONDS,
+        fallback_refresh_token_expiry_seconds=RETENTION_SECONDS,
+        allowed_client_redirect_uris=[
+            "https://claude.ai/api/mcp/auth_callback",
+            "http://localhost:*",
+            "http://127.0.0.1:*",
+        ],
+    )
+    reader = Reader(
+        DiscordClient(secrets.bot_token),
+        config.ALLOWED_GUILD_IDS,
+        max_messages=config.MAX_MESSAGES_PER_CALL,
+        max_scan=config.MAX_SEARCH_SCAN,
+        max_chars=config.MAX_CONTENT_CHARS,
+        max_servers=config.MAX_SERVERS_CHECKED,
+    )
+    return build(reader, auth).http_app(path="/mcp", stateless_http=True, json_response=True)

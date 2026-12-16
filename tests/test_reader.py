@@ -1,0 +1,122 @@
+"""Server-side access checks. Synthetic data only."""
+
+from __future__ import annotations
+
+import pytest
+
+from discord_mcp.reader import AccessDenied, Caller, Reader
+from tests.fakes import (
+    BANNED_MEMBER, CLINICAL, DM, ENG, GENERAL, GUEST, GUILD, MEMBER, NO_HISTORY, OTHER_CH, OTHER_GUILD,
+    OUTSIDER, OWNER, PRIVATE_THREAD, THREAD_CLINICAL, THREAD_ENG, VOICE, FakeDiscord,
+)
+
+member = Caller(MEMBER, "token-member")
+guest = Caller(GUEST, "token-guest")
+outsider = Caller(OUTSIDER, "token-outsider")
+owner = Caller(OWNER, "unused")
+hidden = Caller(BANNED_MEMBER, "unused")
+
+
+@pytest.fixture
+def fake() -> FakeDiscord:
+    return FakeDiscord()
+
+
+@pytest.fixture
+def reader(fake: FakeDiscord) -> Reader:
+    return Reader(fake, max_chars=20)  # type: ignore[arg-type]
+
+
+async def test_member_reads_role_channel_oldest_first(reader: Reader) -> None:
+    out = await reader.read_messages(ENG, member, limit=3)
+    assert [m["content"] for m in out] == ["message 248", "message 249 deploy", "message 250"]
+
+
+async def test_member_reads_public_thread_of_readable_channel(reader: Reader) -> None:
+    assert len(await reader.read_messages(THREAD_ENG, member, limit=2)) == 2
+
+
+async def test_owner_reads_everything_the_bot_can(reader: Reader) -> None:
+    assert await reader.read_messages(ENG, owner, limit=1)
+
+
+@pytest.mark.parametrize(
+    ("caller", "channel"),
+    [
+        (guest, ENG),  # no role
+        (hidden, ENG),  # member overwrite hides it
+        (outsider, GENERAL),  # not in the server
+        (member, CLINICAL),  # person can, bot can't
+        (member, THREAD_CLINICAL),  # thread under a channel the bot can't see
+        (member, PRIVATE_THREAD),  # private threads are never readable
+        (member, OTHER_CH),  # bot's other server, person isn't a member
+        (member, DM),
+        (member, VOICE),
+        (member, NO_HISTORY),  # can view but not read history
+        (member, "200000000000000404"),  # doesn't exist
+    ],
+)
+async def test_denied_without_reading_content(reader: Reader, fake: FakeDiscord, caller: Caller, channel: str) -> None:
+    for call in (
+        reader.read_messages(channel, caller),
+        reader.search_recent(channel, "deploy", caller),
+        reader.get_message(channel, "500000000000000001", caller),
+        reader.list_threads(channel, caller),
+    ):
+        with pytest.raises(AccessDenied):
+            await call
+    assert fake.content_reads == []
+
+
+async def test_guild_allow_list_blocks_other_servers(fake: FakeDiscord) -> None:
+    reader = Reader(fake, {OTHER_GUILD})  # type: ignore[arg-type]
+    with pytest.raises(AccessDenied):
+        await reader.read_messages(GENERAL, member)
+    with pytest.raises(AccessDenied):
+        await reader.list_channels(GUILD, member)
+    assert fake.content_reads == []
+
+
+@pytest.mark.parametrize("bad", ["", "abc", "../1", "1" * 40, "123 OR 1", "-200000000000000001"])
+async def test_rejects_malformed_ids(reader: Reader, fake: FakeDiscord, bad: str) -> None:
+    with pytest.raises(AccessDenied):
+        await reader.read_messages(bad, member)
+    with pytest.raises(AccessDenied):
+        await reader.read_messages(ENG, member, before=bad or "x")
+    with pytest.raises(AccessDenied):
+        await reader.list_channels(bad, member)
+    assert fake.content_reads == []
+
+
+async def test_list_servers_only_shared_with_bot(reader: Reader) -> None:
+    assert [s["id"] for s in await reader.list_servers(member)] == [GUILD]
+    assert await reader.list_servers(outsider) == []
+    with pytest.raises(AccessDenied):
+        await reader.list_servers(Caller(MEMBER, "revoked-token"))
+
+
+async def test_list_channels_intersects_person_and_bot(reader: Reader) -> None:
+    names = {c["name"] for c in await reader.list_channels(GUILD, member)}
+    assert names == {"general", "engineering"}  # not clinical (bot), not announcements-only, not voice
+    assert {c["name"] for c in await reader.list_channels(GUILD, guest)} == {"general", "announcements-only"}
+    with pytest.raises(AccessDenied):
+        await reader.list_channels(GUILD, outsider)
+    with pytest.raises(AccessDenied):
+        await reader.list_channels(OTHER_GUILD, member)
+
+
+async def test_list_threads_public_only(reader: Reader) -> None:
+    assert [t["id"] for t in await reader.list_threads(ENG, member)] == [THREAD_ENG]
+    assert await reader.list_threads(GENERAL, member) == []  # private thread hidden
+
+
+async def test_limit_capped_and_search_bounded(reader: Reader) -> None:
+    assert len(await reader.read_messages(ENG, member, limit=10_000)) == 100
+    hits = await reader.search_recent(ENG, "DEPLOY", member, scan=250)
+    assert len(hits) == 125
+    assert await reader.search_recent(ENG, "   ", member) == []
+
+
+async def test_long_content_truncated(reader: Reader, fake: FakeDiscord) -> None:
+    fake.history = [{"id": "500000000000000001", "author": {}, "content": "x" * 50}]
+    assert (await reader.read_messages(ENG, member, limit=1))[0]["content"].endswith("[truncated]")

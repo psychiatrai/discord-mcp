@@ -1,0 +1,73 @@
+"""Discord's channel permission algorithm, as a pure function.
+
+Follows https://docs.discord.com/developers/topics/permissions ("Permission Overwrites"):
+base = @everyone role | member roles; owner and ADMINISTRATOR get everything;
+then @everyone overwrite, role overwrites (deny then allow), member overwrite.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+ADMINISTRATOR = 1 << 3
+VIEW_CHANNEL = 1 << 10
+READ_MESSAGE_HISTORY = 1 << 16
+ALL = (1 << 64) - 1
+
+READ = VIEW_CHANNEL | READ_MESSAGE_HISTORY
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def channel_permissions(
+    *,
+    guild_id: str,
+    owner_id: str | None,
+    user_id: str,
+    member_role_ids: Iterable[str],
+    roles: Mapping[str, Any],
+    overwrites: Iterable[Mapping[str, Any]],
+) -> int:
+    """Return the member's permission bits in one channel.
+
+    `roles` maps role ID to its permission string. The @everyone role has the guild's ID.
+    """
+    if owner_id is not None and user_id == owner_id:
+        return ALL
+    member_roles = set(member_role_ids)
+    perms = _int(roles.get(guild_id))
+    for role_id in member_roles:
+        perms |= _int(roles.get(role_id))
+    if perms & ADMINISTRATOR:
+        return ALL
+
+    by_id = {str(o.get("id")): o for o in overwrites}
+    everyone = by_id.get(guild_id)
+    if everyone:
+        perms &= ~_int(everyone.get("deny"))
+        perms |= _int(everyone.get("allow"))
+
+    deny = allow = 0
+    for role_id in member_roles:
+        o = by_id.get(role_id)
+        if o and o.get("type") == 0:
+            deny |= _int(o.get("deny"))
+            allow |= _int(o.get("allow"))
+    perms &= ~deny
+    perms |= allow
+
+    member = by_id.get(user_id)
+    if member and member.get("type") == 1:
+        perms &= ~_int(member.get("deny"))
+        perms |= _int(member.get("allow"))
+    return perms
+
+
+def can_read(perms: int) -> bool:
+    return perms & READ == READ

@@ -1,0 +1,57 @@
+# Privacy policy: hosted Discord reader for Claude
+
+*Draft. Effective date: [date]. Operator: [operator legal name] ("we"). Contact: [privacy email].*
+
+This policy covers only the hosted service at [service URL]. If you run your own copy, you're the operator.
+
+## What the service does
+
+When you ask Claude about your Discord server, Claude calls this service. The service checks that you
+can see the channel in Discord, fetches the messages from Discord and hands them straight to Claude.
+
+## What we collect and keep
+
+| Data | Why | Where | How long |
+| - | - | - | - |
+| Your Discord user ID and sign-in tokens | To know it's you and check your Discord permissions | Encrypted in our database (AWS, United States) | Deleted 30 days after last use, or sooner on request |
+| Claude's OAuth client registration | So Claude can sign you in | Same database | Deleted 30 days after last use |
+| Logs: time, tool name, Discord user, server and channel IDs, message counts | Security, abuse prevention and fixing errors | AWS CloudWatch | 30 days |
+
+## What we don't keep
+
+We don't store message content, attachments, search terms or your list of servers. They pass through
+the service's memory for one request and are then discarded. We don't use any of it to train AI models,
+build profiles, advertise or sell anything, and we don't share it with anyone except Claude, which you
+asked to read it.
+
+## Who else handles your data
+
+- **Discord** is where the messages come from. Discord's own privacy policy applies there.
+- **Anthropic (Claude)** receives the messages you ask Claude to read. Your Claude plan's terms and privacy
+  settings decide what happens next. Discord doesn't allow its message content to be used for AI training,
+  so on a personal Claude plan please turn off "Help improve Claude".
+- **Amazon Web Services** hosts the service and stores the encrypted sign-in records.
+
+## Your choices
+
+- **Stop access now:** disconnect the connector in Claude, or remove the app under Discord
+  **User Settings > Authorized Apps**. A server admin can remove the bot to stop access for everyone.
+- **Delete your sign-in records sooner, or ask what we hold:** email [privacy email] with your Discord user ID.
+  We reply within 30 days. Depending on where you live (for example under the GDPR or the UK GDPR) you also
+  have rights to access, correct, object and complain to your data-protection authority.
+- **Legal basis (GDPR):** providing the service you asked for (contract), and security logging
+  (legitimate interests).
+
+## Security incidents
+
+If we learn that someone may have accessed Discord data through the service without permission, we tell
+Discord and the affected server owners without undue delay.
+
+## Children
+
+The service is for people old enough to use Discord in their country. We don't knowingly collect more
+than a Discord ID from anyone.
+
+## Changes
+
+We'll post changes here and update the date above. Big changes will also be announced in the repository.

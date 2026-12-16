@@ -1,0 +1,38 @@
+"""Deployment settings. None of these are secrets.
+
+Each deployment (our hosted one, or a self-hosted copy) sets them as environment
+variables. Secrets (bot token, OAuth client secret, signing keys) never go here;
+they're read from AWS Secrets Manager at start-up (see app_secrets.py).
+"""
+
+from __future__ import annotations
+
+import os
+
+
+def _ids(raw: str) -> frozenset[str]:
+    return frozenset(x.strip() for x in raw.split(",") if x.strip())
+
+
+# Discord application ID (also the OAuth2 client ID). Public value.
+DISCORD_CLIENT_ID: str = os.environ.get("DISCORD_CLIENT_ID", "")
+
+# Public HTTPS URL of this server, without a trailing slash.
+BASE_URL: str = os.environ.get("DISCORD_MCP_BASE_URL", "")
+
+# Optional: only these Discord servers can be read. Empty means any server the bot was invited to.
+# Self-hosters who only want their own server should set this.
+ALLOWED_GUILD_IDS: frozenset[str] = _ids(os.environ.get("DISCORD_MCP_ALLOWED_GUILD_IDS", ""))
+
+# Where FastMCP keeps OAuth sign-in records (encrypted, expiring). No message data is stored.
+DYNAMODB_TABLE: str = os.environ.get("DISCORD_MCP_TABLE", "discord-mcp-oauth")
+AWS_REGION: str = os.environ.get("AWS_REGION", "us-east-1")
+
+# Secrets Manager secret holding the JSON keys listed in app_secrets.py.
+SECRET_ID: str = os.environ.get("DISCORD_MCP_SECRET_ID", "discord-mcp")
+
+# Read limits, to keep tool results well under Claude's ~150k character cap.
+MAX_MESSAGES_PER_CALL = 100
+MAX_SEARCH_SCAN = 1000
+MAX_CONTENT_CHARS = 4000
+MAX_SERVERS_CHECKED = 100

@@ -1,0 +1,88 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Read-only Discord MCP server (Claude custom connector). Stores no message content.
+
+Parameters:
+  DiscordClientId:
+    Type: String
+    Description: Discord application ID (public)
+  BaseUrl:
+    Type: String
+    Default: ""
+    Description: Public URL of this server without a trailing slash (the FunctionUrl output; set on the second deploy)
+  AllowedGuildIds:
+    Type: String
+    Default: ""
+    Description: Optional comma-separated Discord server IDs. Empty allows any server the bot is in.
+
+Resources:
+  OAuthTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: discord-mcp-oauth
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: collection, AttributeType: S }
+        - { AttributeName: key, AttributeType: S }
+      KeySchema:
+        - { AttributeName: collection, KeyType: HASH }
+        - { AttributeName: key, KeyType: RANGE }
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+      SSESpecification: { SSEEnabled: true }
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: false }
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/discord-mcp
+      RetentionInDays: 30
+
+  Function:
+    Type: AWS::Serverless::Function
+    DependsOn: LogGroup
+    Properties:
+      FunctionName: discord-mcp
+      CodeUri: build/
+      Handler: run.sh
+      Runtime: python3.13
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 60
+      ReservedConcurrentExecutions: 20  # caps cost and abuse
+      Layers:
+        - !Sub arn:aws:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerArm64:30
+      Environment:
+        Variables:
+          AWS_LAMBDA_EXEC_WRAPPER: /opt/bootstrap
+          AWS_LWA_PORT: "8080"
+          AWS_LWA_READINESS_CHECK_PATH: /.well-known/oauth-authorization-server
+          DISCORD_CLIENT_ID: !Ref DiscordClientId
+          DISCORD_MCP_BASE_URL: !Ref BaseUrl
+          DISCORD_MCP_ALLOWED_GUILD_IDS: !Ref AllowedGuildIds
+          DISCORD_MCP_TABLE: !Ref OAuthTable
+          DISCORD_MCP_SECRET_ID: discord-mcp
+          PYTHONPATH: /var/task
+      FunctionUrlConfig:
+        AuthType: NONE  # OAuth is enforced by the app; every MCP call needs a valid token
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:discord-mcp-*
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:BatchGetItem
+                - dynamodb:BatchWriteItem
+                - dynamodb:DescribeTable
+                - dynamodb:DescribeTimeToLive
+              Resource: !GetAtt OAuthTable.Arn
+
+Outputs:
+  FunctionUrl:
+    Value: !GetAtt FunctionUrl.FunctionUrl

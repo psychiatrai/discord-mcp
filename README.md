@@ -1,0 +1,130 @@
+# Discord reader for Claude
+
+A read-only [MCP](https://modelcontextprotocol.io) server that lets Claude read your Discord server's
+channels when you ask it to. Use it two ways:
+
+- **Hosted:** add our URL to Claude and invite our bot. Nothing to run. *(Coming soon: link and bot invite.)*
+- **Self-hosted:** run your own copy on AWS with your own bot. Same code, about 20 minutes to set up.
+
+## How it keeps your server safe
+
+- **Read only.** It can list servers, channels and threads, read messages and search recent history.
+  There's no code that sends, edits, deletes, reacts or changes anything.
+- **You only see what you can already see.** You sign in with Discord. For every request, the server
+  works out your permissions from your roles and the channel's settings in Discord, at that moment.
+  A channel is readable only if both you and the bot can see it and read its history.
+  Private threads and DMs are never readable.
+- **Server admins stay in control.** The bot sees only the channels an admin grants it.
+  Kick the bot and access stops at once.
+- **No message storage.** Messages go from Discord straight to Claude and are never written to disk.
+  The only stored data is sign-in records (encrypted, deleted after 30 days of no use).
+  Logs hold IDs and counts, never message text or search terms.
+
+What Claude does with the messages it reads is covered by your Claude plan's terms.
+Discord doesn't allow its message content to be used for AI training, so if you're on a personal
+Claude plan, turn off "Help improve Claude" in Claude's privacy settings.
+
+## Tools
+
+| Tool | What it does |
+| - | - |
+| `list_servers` | Servers you're in that also have the bot |
+| `list_channels` | Channels in a server that both you and the bot can read |
+| `list_threads` | Public threads or forum posts under a channel |
+| `read_messages` | Up to 100 messages, oldest first, with paging |
+| `get_message` | One message, for example the one a reply points to |
+| `search_recent` | Text search over up to 1,000 recent messages (Discord gives bots no search API) |
+
+## Use the hosted version
+
+1. **Invite the bot** (server admin): open the invite link *(coming soon)*. It asks for no permissions.
+2. **Pick channels** (server admin): in each channel or category Claude may read, open
+   **Edit Channel > Permissions**, add the bot, and allow **View Channel** and **Read Message History**.
+3. **Add the connector** in Claude:
+   - Team or Enterprise: an Owner goes to **Organization settings > Connectors > Add > Custom > Web**,
+     enters the server URL, and chooses **Use Claude's published identity**.
+   - Free, Pro or Max: **Customize > Connectors > Add custom connector**, same URL.
+4. **Connect:** each person clicks **Connect** and signs in with Discord. The sign-in asks for your
+   username and your list of servers, nothing else.
+
+## Self-host on AWS
+
+You need an AWS account, the AWS SAM CLI and Python 3.13.
+
+### 1. Create a Discord app
+
+1. In the [Discord Developer Portal](https://discord.com/developers/applications), click **New Application**.
+2. **General Information:** copy the **Application ID**.
+3. **Bot:** click **Reset Token** and keep the token for step 3. Turn **Public Bot** off if only your
+   server should use it. Under **Privileged Gateway Intents**, turn on **Message Content Intent** only.
+   Discord returns empty message text without it. Apps with under 10,000 users can turn it on themselves.
+4. **OAuth2:** click **Reset Secret** and keep the client secret for step 3.
+
+### 2. Invite the bot and pick channels
+
+Open `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot&permissions=0`,
+choose your server, then grant the bot **View Channel** and **Read Message History** on the channels
+Claude may read (as in "Use the hosted version", step 2).
+
+### 3. Store the secrets in AWS Secrets Manager
+
+Create a secret named `discord-mcp` with this JSON:
+
+```json
+{
+  "bot_token": "<bot token>",
+  "client_secret": "<OAuth2 client secret>",
+  "jwt_signing_key": "<run: openssl rand -hex 32>",
+  "storage_encryption_key": "<run: python3 -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'>"
+}
+```
+
+Never put these in code, `template.yaml` or CI variables.
+
+### 4. Deploy
+
+```bash
+./build.sh
+sam deploy --template-file template.yaml --stack-name discord-mcp --capabilities CAPABILITY_IAM \
+  --resolve-s3 --region us-east-1 \
+  --parameter-overrides DiscordClientId=APPLICATION_ID AllowedGuildIds=YOUR_SERVER_ID
+```
+
+The output shows `FunctionUrl`. Deploy again with `BaseUrl=<FunctionUrl without the trailing slash>`
+added to `--parameter-overrides`, and add `<FunctionUrl>/auth/callback` under **OAuth2 > Redirects**
+in the Discord Developer Portal.
+
+`AllowedGuildIds` is optional. Set it so your copy can only ever read your own server.
+
+### 5. Add it to Claude
+
+Follow "Use the hosted version", steps 3 and 4, with `<FunctionUrl>/mcp` as the URL.
+
+It runs on Lambda, DynamoDB on demand and one secret, so a small team's cost is about
+$0.40 a month for the secret plus a few cents.
+
+## Settings
+
+| Environment variable | Meaning |
+| - | - |
+| `DISCORD_CLIENT_ID` | Discord application ID |
+| `DISCORD_MCP_BASE_URL` | Public URL of the server, no trailing slash |
+| `DISCORD_MCP_ALLOWED_GUILD_IDS` | Optional comma-separated server IDs |
+| `DISCORD_MCP_TABLE` | DynamoDB table for sign-in records |
+| `DISCORD_MCP_SECRET_ID` | Secrets Manager secret name (default `discord-mcp`) |
+
+## Development
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e . pytest pytest-asyncio mypy "boto3-stubs[secretsmanager]"
+pytest -q && mypy src
+```
+
+Tests use made-up IDs and a fake Discord. They never call Discord or AWS.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE). Security reports: see [SECURITY.md](SECURITY.md).
+Hosted service: [privacy policy](docs/PRIVACY.md) and [terms](docs/TERMS.md).
+Not affiliated with Discord Inc. or Anthropic.

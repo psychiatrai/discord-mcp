@@ -1,7 +1,7 @@
 """Which Discord servers may use this deployment, and which people are blocked.
 
-A server admin asks for access; the operator approves the server ID with
-scripts/approve_server.py. Servers that aren't approved get no access, even if the bot
+A server admin asks for access; the operator approves the server ID on
+the operator page (admin.py) or with scripts/approve_server.py. Servers that aren't approved get no access, even if the bot
 was added to them. After a misuse report, the operator can also block one person's
 Discord user ID. Admins ask for access on the Request access page (request_access.py),
 which records a pending request. Stored: IDs, dates and, for servers, the server's name as

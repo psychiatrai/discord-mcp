@@ -19,7 +19,20 @@ Parameters:
     Default: ""
     Description: Optional comma-separated Discord server IDs for self-hosting. Empty means servers must be approved (Request access page).
 
+  OperatorUserIds:
+    Type: String
+    Default: ""
+    Description: Optional comma-separated Discord user IDs that may approve servers on the operator page. Empty means no page.
+    AllowedPattern: "^([0-9]{15,21}(, *[0-9]{15,21})*)?$"
+  AdminBaseUrl:
+    Type: String
+    Default: ""
+    Description: Public URL of the operator page without a trailing slash (the AdminUrl output; set on the second deploy)
+
 Conditions:
+  HasAdminPage: !And
+    - !Not [!Equals [!Ref OperatorUserIds, ""]]
+    - !Equals [!Ref AllowedGuildIds, ""]  # with a fixed list, there is nothing to approve
   HasOperatorEmail: !Not [!Equals [!Ref OperatorEmail, ""]]
 
 Resources:
@@ -87,6 +100,7 @@ Resources:
           DISCORD_MCP_TABLE: !Ref OAuthTable
           DISCORD_MCP_SECRET_ID: discord-mcp
           DISCORD_MCP_REQUESTS_TOPIC_ARN: !Ref AccessRequestsTopic
+          DISCORD_MCP_ADMIN_BASE_URL: !If [HasAdminPage, !Ref AdminBaseUrl, ""]  # link in the email notice
           PYTHONPATH: /var/task
       FunctionUrlConfig:
         AuthType: NONE  # OAuth is enforced by the app; every MCP call needs a valid token
@@ -108,7 +122,7 @@ Resources:
                 - dynamodb:DescribeTimeToLive
               Resource: !GetAtt OAuthTable.Arn
             # The server itself can never approve servers or change blocks, even through a bug.
-            # Only the operator's own credentials (scripts/approve_server.py) can.
+            # Only the operator can, on the operator page (AdminFunction) or with scripts/approve_server.py.
             - Effect: Deny
               Action:
                 - dynamodb:PutItem
@@ -122,6 +136,71 @@ Resources:
             - Effect: Allow
               Action: sns:Publish
               Resource: !Ref AccessRequestsTopic
+
+  # The operator page (admin.py). A separate function, so approving stays out of the public server's reach.
+  # It can list requests and approvals, approve a server and clear a request. It can't revoke or block.
+  AdminLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: HasAdminPage
+    Properties:
+      LogGroupName: /aws/lambda/discord-mcp-admin
+      RetentionInDays: 30
+
+  AdminFunction:
+    Type: AWS::Serverless::Function
+    Condition: HasAdminPage
+    DependsOn: AdminLogGroup
+    Properties:
+      FunctionName: discord-mcp-admin
+      CodeUri: build/
+      Handler: run-admin.sh
+      Runtime: python3.13
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 30
+      Layers:
+        - !Sub arn:aws:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerArm64:30
+      Environment:
+        Variables:
+          AWS_LAMBDA_EXEC_WRAPPER: /opt/bootstrap
+          AWS_LWA_PORT: "8080"
+          DISCORD_CLIENT_ID: !Ref DiscordClientId
+          DISCORD_MCP_ADMIN_BASE_URL: !Ref AdminBaseUrl
+          DISCORD_MCP_OPERATOR_USER_IDS: !Ref OperatorUserIds
+          DISCORD_MCP_TABLE: !Ref OAuthTable
+          DISCORD_MCP_SECRET_ID: discord-mcp
+          PYTHONPATH: /var/task
+      FunctionUrlConfig:
+        AuthType: NONE  # the page checks the Discord sign-in against OperatorUserIds
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:discord-mcp-??????
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !GetAtt OAuthTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [approved-server, server-request]
+                "Null":
+                  dynamodb:LeadingKeys: "false"
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt OAuthTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [approved-server]
+                "Null":
+                  dynamodb:LeadingKeys: "false"
+            - Effect: Allow
+              Action: dynamodb:DeleteItem
+              Resource: !GetAtt OAuthTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [server-request]
+                "Null":
+                  dynamodb:LeadingKeys: "false"
 
   # Once a day the bot leaves servers that weren't approved within 7 days of adding it (cleanup.py).
   # A separate function with no URL, so nobody outside can trigger it.
@@ -205,3 +284,6 @@ Resources:
 Outputs:
   FunctionUrl:
     Value: !GetAtt FunctionUrl.FunctionUrl
+  AdminUrl:
+    Condition: HasAdminPage
+    Value: !GetAtt AdminFunctionUrl.FunctionUrl

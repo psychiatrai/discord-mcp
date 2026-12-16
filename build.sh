@@ -6,4 +6,4 @@ rm -rf build && mkdir build
 pip install --quiet --only-binary=:all: --python-version 3.13 \
   --platform manylinux_2_34_aarch64 --platform manylinux_2_28_aarch64 --platform manylinux2014_aarch64 \
   --target build --require-hashes -r requirements.txt
-cp -r src/discord_mcp build/ && cp run.sh build/
+cp -r src/discord_mcp build/ && cp run.sh run-admin.sh build/

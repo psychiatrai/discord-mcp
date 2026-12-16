@@ -32,6 +32,11 @@ AWS_REGION: str = os.environ.get("AWS_REGION", "us-east-1")
 # Optional SNS topic that emails the operator when a server admin requests access.
 REQUESTS_TOPIC_ARN: str = os.environ.get("DISCORD_MCP_REQUESTS_TOPIC_ARN", "")
 
+# The operator page (admin.py), which runs as a separate function: its public URL without a trailing
+# slash, and the Discord user IDs that may use it. With no IDs, there is no page.
+ADMIN_BASE_URL: str = os.environ.get("DISCORD_MCP_ADMIN_BASE_URL", "")
+OPERATOR_USER_IDS: frozenset[str] = _ids(os.environ.get("DISCORD_MCP_OPERATOR_USER_IDS", ""))
+
 # Secrets Manager secret holding the JSON keys listed in app_secrets.py.
 SECRET_ID: str = os.environ.get("DISCORD_MCP_SECRET_ID", "discord-mcp")
 

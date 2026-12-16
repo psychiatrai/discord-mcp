@@ -7,8 +7,8 @@
 3. They confirm the server isn't age-restricted or aimed at children and won't use the
    bot in channels with health or other sensitive information.
 4. The request is saved as the server ID, its name and the date, and the operator is notified.
-   The operator approves with scripts/approve_server.py; the admin can come back to this
-   page to see the status.
+   The operator approves on the operator page (admin.py) or with scripts/approve_server.py; the
+   admin can come back to this page to see the status.
 
 No token is stored, and the request doesn't say who made it. A per-person daily counter and the
 30-day logs hold the admin's Discord user ID. People the operator blocked can't make requests.
@@ -91,8 +91,8 @@ def manages(guild: dict[str, Any]) -> bool:
 class Signer:
     """Signs small JSON payloads so the browser can carry them without us storing anything."""
 
-    def __init__(self, key: str) -> None:
-        self._key = hashlib.sha256(f"request-access:{key}".encode()).digest()
+    def __init__(self, key: str, purpose: str = "request-access") -> None:
+        self._key = hashlib.sha256(f"{purpose}:{key}".encode()).digest()
 
     def dumps(self, data: dict[str, Any]) -> str:
         body = base64.urlsafe_b64encode(json.dumps(data, separators=(",", ":")).encode()).decode()
@@ -113,17 +113,24 @@ class Signer:
         return data
 
 
-def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
+NOTE = (
+    "Unofficial connector, not affiliated with Discord. For a request we store the server's ID and name, and the date. "
+    "Our logs keep your Discord user ID for 30 days."
+)
+
+
+def _page(title: str, body: str, status: int = 200, note: str = NOTE) -> HTMLResponse:
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(title)}</title>
 <style>
 body{{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;color:#1f2933}}
 h1{{font-size:1.5rem}} .btn{{display:inline-block;background:#3f4fbf;color:#fff;padding:.6rem 1rem;border:0;border-radius:6px;text-decoration:none;font-size:1rem;cursor:pointer}}
+.btn.plain{{background:#fff;color:#3f4fbf;outline:1px solid #3f4fbf;outline-offset:-1px}} h2{{font-size:1.15rem;margin-top:2rem}}
 label{{display:block;margin:.5rem 0}} fieldset{{border:1px solid #cbd2d9;border-radius:6px;margin:1rem 0}}
 .status{{color:#52606d;font-size:.9rem}} .note{{color:#52606d;font-size:.9rem;margin-top:2rem}}
 </style></head><body>{body}
-<p class="note">Unofficial connector, not affiliated with Discord. For a request we store the server's ID and name, and the date. Our logs keep your Discord user ID for 30 days.</p>
+<p class="note">{html.escape(note, quote=False)}</p>
 </body></html>"""
     return HTMLResponse(doc, status_code=status, headers=SECURITY_HEADERS)
 
@@ -318,7 +325,7 @@ class RequestAccess:
         return str(user.json()["id"]), out
 
 
-def sns_notifier(topic_arn: str, region: str) -> Callable[[str], None]:
+def sns_notifier(topic_arn: str, region: str, admin_url: str = "") -> Callable[[str], None]:
     """Email the operator through an SNS topic. The notice holds only the server ID."""
     if not topic_arn:
         return lambda guild_id: log.info("request-access pending server=%s (no topic set)", guild_id)
@@ -332,7 +339,8 @@ def sns_notifier(topic_arn: str, region: str) -> Callable[[str], None]:
             Subject="Discord connector: new server access request",
             Message=(
                 f"Server {guild_id} asked for access.\n\n"
-                f"Approve: python scripts/approve_server.py approve {guild_id}\n"
+                + (f"Approve or decline: {admin_url}\n\nOr use the script:\n" if admin_url else "")
+                + f"Approve: python scripts/approve_server.py approve {guild_id}\n"
                 f"Decline: python scripts/approve_server.py decline {guild_id}\n"
             ),
         )

@@ -138,6 +138,12 @@ Either way, a daily job (`discord-mcp-cleanup`) makes the bot leave any server t
 you deploy, allow the server before the first run. If you revoke a server later, the bot leaves at the next
 run, because the 7 days count from when it joined.
 
+To approve servers on a web page, also set `OperatorUserIds` to your Discord user ID (in Discord, turn on
+**Developer Mode**, right-click your name and choose **Copy User ID**; separate several with commas). The output
+then shows `AdminUrl`. Deploy again with `AdminBaseUrl=<AdminUrl without the trailing slash>`, and add
+`ADMIN_BASE_URL/callback` to the Discord redirects. Only those accounts can use the page, so turn on two-factor
+sign-in for them. Pass these settings on every later deploy too. The page exists only when `AllowedGuildIds` is empty.
+
 To get an email when an admin requests access, also set `OperatorEmail=you@example.com`. AWS then sends
 that address a subscription email: open it and click **Confirm subscription**, or no notices arrive.
 The notice holds only the server ID. Each person can make 5 requests a day, and people you've blocked can't
@@ -154,6 +160,9 @@ It runs on Lambda, DynamoDB on demand and one secret, so a small team's cost is 
 $0.40 a month for the secret plus a few cents.
 
 ### Approve servers and block people
+
+If you set `OperatorUserIds`, open `AdminUrl`, sign in with Discord and use **Approve** or **Decline**.
+Revoking a server and blocking people is done with the script, which also does everything the page does.
 
 Run these with your own AWS credentials, with `AWS_REGION` set to the region you deployed to.
 Changes take effect within a minute.
@@ -190,6 +199,8 @@ Calls to servers you haven't approved, or that are age-restricted, count in the 
 | `DISCORD_MCP_ALLOWED_GUILD_IDS` | Optional comma-separated server IDs to serve. When empty, approve servers with `scripts/approve_server.py` |
 | `DISCORD_MCP_TABLE` | DynamoDB table for sign-in records, access requests, approved servers and blocked people |
 | `DISCORD_MCP_REQUESTS_TOPIC_ARN` | Optional SNS topic for access request notices (the deploy sets it) |
+| `DISCORD_MCP_ADMIN_BASE_URL` | Optional public URL of the operator page, no trailing slash |
+| `DISCORD_MCP_OPERATOR_USER_IDS` | Discord user IDs that may use the operator page |
 | `DISCORD_MCP_SECRET_ID` | Secrets Manager secret name (default `discord-mcp`) |
 
 ## Development

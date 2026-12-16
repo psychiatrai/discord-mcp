@@ -234,7 +234,9 @@ def create_app() -> Any:
                 base_url=config.BASE_URL,
                 signing_key=secrets.jwt_signing_key,
                 store=approvals,
-                notify=request_access.sns_notifier(config.REQUESTS_TOPIC_ARN, config.AWS_REGION),
+                notify=request_access.sns_notifier(
+                    config.REQUESTS_TOPIC_ARN, config.AWS_REGION, config.ADMIN_BASE_URL
+                ),
                 limiter=DynamoDBRateLimiter(
                     config.DYNAMODB_TABLE, config.AWS_REGION, config.ACCESS_REQUESTS_PER_DAY,
                     collection="request-rate", window_seconds=24 * 3600,

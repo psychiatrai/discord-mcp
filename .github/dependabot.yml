@@ -1,12 +1,16 @@
 version: 2
 updates:
+  # requirements.txt is locked as a set, so updating one library at a time can't install. Refresh them together
+  # with the command at the top of that file. Security updates still come as pull requests: they have their own limit.
   - package-ecosystem: pip
     directory: /
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

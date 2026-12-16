@@ -15,9 +15,9 @@ bot, with a line saying it was posted via Claude for you. That post then lives i
 
 | Data | Why | Where | How long |
 | - | - | - | - |
-| Your Discord user ID and sign-in tokens | To know it's you and check your Discord permissions | Encrypted in our database (AWS, United States) | Deleted 30 days after last use, or sooner on request |
-| Claude's OAuth client registration | So Claude can sign you in | Same database | Deleted 30 days after last use |
-| Post counter: your Discord user ID and how many posts you made this minute | To limit posting to 10 a minute | Same database | Expires after 2 minutes |
+| Your Discord user ID and sign-in tokens | To know it's you and check your Discord permissions | Encrypted in our database (AWS, United States) | Stop working 30 days after last use, then deleted automatically, usually within a few days; sooner on request |
+| Claude's OAuth client registration | So Claude can sign you in | Same database | Stop working 30 days after last use, then deleted automatically, usually within a few days |
+| Post counter: your Discord user ID and how many posts you made this minute | To limit posting to 10 a minute | Same database | Stops being used after 2 minutes, then deleted automatically, usually within a few days |
 | Logs: time, tool name, Discord user, server, channel and posted-message IDs, message counts | Security, abuse prevention and fixing errors | AWS CloudWatch | 30 days |
 
 ## What we don't keep

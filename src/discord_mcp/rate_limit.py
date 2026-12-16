@@ -2,8 +2,9 @@
 
 The hosted server runs as several copies at once, so the count must be shared:
 DynamoDBRateLimiter keeps one counter per Discord user per minute in the sign-in table.
-Each counter holds only a user ID, a count and an expiry time, and DynamoDB deletes it
-within minutes of expiring. No message content is stored.
+Each counter holds only a user ID, a count and an expiry time, it stops counting after
+2 minutes, and DynamoDB deletes it automatically, usually within a few days.
+No message content is stored.
 """
 
 from __future__ import annotations

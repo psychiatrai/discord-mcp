@@ -23,7 +23,8 @@ when you ask it to, and post messages where your server admins allow it. Use it 
 - **Server admins stay in control.** The bot sees only the channels an admin grants it.
   Kick the bot and access stops at once.
 - **No message storage.** Messages go from Discord straight to Claude and are never written to disk.
-  The only stored data is sign-in records (encrypted, deleted after 30 days of no use).
+  The only stored data is sign-in records (encrypted, they stop working after 30 days
+  of no use and are then deleted automatically).
   Logs hold IDs and counts, never message text or search terms.
 
 What Claude does with the messages it reads is covered by your Claude plan's terms.

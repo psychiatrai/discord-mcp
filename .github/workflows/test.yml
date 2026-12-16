@@ -13,7 +13,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install -e . pytest pytest-asyncio mypy "boto3-stubs[secretsmanager]" cfn-lint
+      - run: pip install --require-hashes -r requirements.txt
+      - run: pip install --no-deps -e .
+      - run: pip install pytest pytest-asyncio mypy "boto3-stubs[secretsmanager]" cfn-lint
       - run: pytest -q
       - run: mypy src
       - run: cfn-lint template.yaml

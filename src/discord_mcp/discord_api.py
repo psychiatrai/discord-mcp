@@ -27,6 +27,18 @@ class NotFound(DiscordError):
     """403 or 404: missing, or not visible to whoever asked."""
 
 
+class Rejected(DiscordError):
+    """Another 4xx: Discord refused the request, so nothing happened."""
+
+
+class RateLimitedByDiscord(DiscordError):
+    """Discord asked us to wait longer than we hold a request open."""
+
+
+class PostUnconfirmed(DiscordError):
+    """Discord may have accepted the message, but we never got a clear answer."""
+
+
 def _obj(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise DiscordError("unexpected response shape")
@@ -72,10 +84,12 @@ class DiscordClient:
                 continue
             if resp.status_code in (403, 404):
                 raise NotFound("not found or not permitted")
-            if resp.status_code >= 400:
+            if 400 <= resp.status_code < 500:
+                raise Rejected(f"discord returned {resp.status_code}")
+            if resp.status_code >= 500:
                 raise DiscordError(f"discord returned {resp.status_code}")
             return resp.json()
-        raise DiscordError("rate limited")
+        raise RateLimitedByDiscord("rate limited")
 
     async def _get(
         self, path: str, params: dict[str, str] | None = None, *, user_token: str | None = None
@@ -151,4 +165,9 @@ class DiscordClient:
         body: dict[str, Any] = {"content": content, "allowed_mentions": {"parse": [], "replied_user": False}}
         if reply_to:
             body["message_reference"] = {"message_id": reply_to, "fail_if_not_exists": True}
-        return _obj(await self._request("POST", f"/channels/{channel_id}/messages", json=body))
+        try:
+            return _obj(await self._request("POST", f"/channels/{channel_id}/messages", json=body))
+        except (NotFound, Rejected, RateLimitedByDiscord):
+            raise  # Discord said no: nothing was posted
+        except (httpx.HTTPError, ValueError, DiscordError):  # timeout, 5xx or an unreadable reply
+            raise PostUnconfirmed("no clear answer from discord") from None

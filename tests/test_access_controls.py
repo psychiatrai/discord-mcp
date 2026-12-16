@@ -62,9 +62,10 @@ async def test_age_restricted_channels_and_threads_denied(fake_discord: FakeDisc
     assert fake_discord.content_reads == []
 
 
-async def test_age_restricted_server_denied(fake_discord: FakeDiscord) -> None:
+@pytest.mark.parametrize("level", [1, 3])  # explicit, age-restricted
+async def test_adult_servers_denied(fake_discord: FakeDiscord, level: int) -> None:
     reader = Reader(fake_discord, approved())  # type: ignore[arg-type]
-    fake_discord.guilds[GUILD]["nsfw_level"] = 3
+    fake_discord.guilds[GUILD]["nsfw_level"] = level
     with pytest.raises(AccessDenied):
         await reader.read_messages(GENERAL, member)
     with pytest.raises(AccessDenied):
@@ -111,7 +112,7 @@ def test_usage_line_is_cloudwatch_metric_format() -> None:
     first, second = (json.loads(line) for line in out.getvalue().splitlines())
     assert first["Calls"] == 1 and first["ServerId"] == GUILD and first["user"] == MEMBER
     dims = first["_aws"]["CloudWatchMetrics"][0]["Dimensions"]
-    assert dims == [["Tool", "Outcome"], ["ServerId"]]  # user ID is never a metric dimension
+    assert dims == [["Tool", "Outcome"]]  # no IDs in metrics: they outlive the 30-day logs
     assert second["_aws"]["CloudWatchMetrics"][0]["Dimensions"] == [["Tool", "Outcome"]]
 
 

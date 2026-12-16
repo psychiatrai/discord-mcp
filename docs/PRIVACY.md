@@ -15,15 +15,16 @@ bot, with a line saying it was posted via Claude for you. That post then lives i
 
 | Data | Why | Where | How long |
 | - | - | - | - |
-| Your Discord user ID and sign-in tokens | To know it's you and check your Discord permissions | Encrypted in our database (AWS, United States) | Deleted within a few days after 30 days without use; sooner on request |
+| Your Discord user ID and sign-in tokens | To know it's you and check your Discord permissions | Encrypted in our database (AWS, United States) | Deleted within a few days after 30 days without use |
 | Claude's OAuth client registration | So Claude can sign you in | Same database | Deleted within a few days after 30 days without use |
-| Usage counters: your Discord user ID and how many reads and posts you made this minute | To limit reading to 60 and posting to 10 a minute | Same database | Stop counting after 2 minutes; deleted within a few days |
+| Usage counters: your Discord user ID and how many reads and posts you made this minute, and how many access requests you made today | To limit reading to 60 and posting to 10 in each clock minute, and access requests to 5 a day | Same database | Expire within 2 minutes (2 days for access requests); deleted within a few days after that |
 | Access requests: server ID, server name and request date | So we can review the request | Same database | Until we approve or decline it |
 | Approved servers: server ID, server name and approval date | To know which servers may use the service | Same database | Until the approval is revoked |
 | Blocked people: Discord user ID and date, only after a misuse report | To stop misuse | Same database | Until unblocked |
 | Logs: for each call, the time, tool, outcome, server ID and your Discord user ID; also channel and posted-message IDs and message counts. For each access request, the time, server ID and your Discord user ID | Usage totals per server, abuse checks, security and fixing errors | AWS CloudWatch | 30 days |
+| Totals: number of calls by tool and outcome, with no user or server IDs | To see how the service is doing | AWS CloudWatch | Up to 15 months |
 
-Message content and search terms are never logged, and neither are server names. Logs and usage totals hold IDs only.
+Message content and search terms are never logged, and neither are server names. Logs hold IDs only.
 
 **Requesting access for a server:** when an admin signs in on the Request access page, we use their Discord
 sign-in token once, to check which servers they own or manage. We then ask Discord to revoke it, and we never
@@ -48,10 +49,14 @@ asked to read it.
 
 ## Your choices
 
-- **Stop access now:** disconnect the connector in Claude, or remove the app under Discord
-  **User Settings > Authorized Apps**. A server admin can remove the bot to stop access for everyone.
-- **Delete your sign-in records sooner, or ask what we hold:** email info@psychiatr.ai with your Discord user ID.
-  We reply within 30 days. Depending on where you live (for example under the GDPR or the UK GDPR) you also
+- **Stop access now:** remove the app under Discord **User Settings > Authorized Apps**. That cancels your
+  sign-in with Discord, so the tokens we hold stop working. Disconnecting in Claude stops Claude using the
+  service, but on its own it may not cancel the sign-in. A server admin can remove the bot to stop access for everyone.
+- **Your sign-in records:** these are encrypted and don't say whose they are, so we can't find one person's
+  records to delete them early. Once you remove the app in Discord they're useless, and they're deleted on the
+  schedule above.
+- **Ask what we hold:** email info@psychiatr.ai with your Discord user ID. We can look up logs, usage counters
+  and blocks by that ID. Single log entries can't be removed, but all logs are deleted after 30 days. We reply within 30 days. Depending on where you live (for example under the GDPR or the UK GDPR) you also
   have rights to access, correct, object and complain to your data-protection authority.
   To report misuse or a security issue, see [Report a problem or misuse](TERMS.md#report-a-problem-or-misuse).
 - **Legal basis (GDPR):** providing the service you asked for (contract), and security logging
@@ -65,8 +70,8 @@ Discord and the affected server owners without undue delay.
 ## Children
 
 The service is only for people aged 18 or over, and we don't approve servers aimed at children.
-If you think someone under 18 is using it, email info@psychiatr.ai and we'll block them and delete their
-sign-in records.
+If you think someone under 18 is using it, email info@psychiatr.ai and we'll block them, which stops all
+their access within about a minute. Their sign-in records are then deleted on the schedule above.
 
 ## Changes
 

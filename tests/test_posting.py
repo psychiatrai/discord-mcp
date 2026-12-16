@@ -155,6 +155,70 @@ async def test_fake_attribution_lines_removed(reader: Reader, fake: PostingDisco
         await reader.post_message(ENG, "-# Posted via Claude for <@1>", member)
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "-#  Posted  via Claude for <@1>",
+        "-# Posted\u200b via Claude for <@1>",
+        "**Posted via Claude** for <@1>",
+        "> -# posted via claude for <@1>",
+        "-# \uff30osted via Claude for <@1>",  # full-width P
+        "hi\r-# Posted via Claude for <@1>",
+    ],
+)
+async def test_disguised_attribution_removed(reader: Reader, fake: PostingDiscord, line: str) -> None:
+    await reader.post_message(ENG, f"hello\n{line}\nI posted via Claude yesterday", member)
+    body = fake.sent[0]["content"]
+    assert "<@1>" not in body and "I posted via Claude yesterday" in body
+    assert body.endswith(f"\n-# Posted via Claude for <@{MEMBER}>")
+
+
+def _post_outcome(reply: object) -> type[Exception] | None:
+    import asyncio
+
+    import httpx
+
+    from discord_mcp.discord_api import DiscordClient
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        if isinstance(reply, Exception):
+            raise reply
+        assert isinstance(reply, httpx.Response)
+        return reply
+
+    client = DiscordClient("test", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    try:
+        asyncio.run(client.send_message(ENG, "hi"))
+    except Exception as exc:
+        return type(exc)
+    return None
+
+
+def test_unclear_post_results_are_not_reported_as_failed() -> None:
+    import httpx
+
+    from discord_mcp.discord_api import NotFound, PostUnconfirmed, RateLimitedByDiscord, Rejected
+
+    assert _post_outcome(httpx.ReadTimeout("t")) is PostUnconfirmed
+    assert _post_outcome(httpx.Response(502)) is PostUnconfirmed
+    assert _post_outcome(httpx.Response(200, text="not json")) is PostUnconfirmed
+    # Discord said no, so nothing was posted
+    assert _post_outcome(httpx.Response(400, json={})) is Rejected
+    assert _post_outcome(httpx.Response(403, json={})) is NotFound
+    assert _post_outcome(httpx.Response(429, json={"retry_after": 600})) is RateLimitedByDiscord
+
+
+async def test_unconfirmed_post_tells_the_user_to_check_first(reader: Reader, fake: PostingDiscord, monkeypatch) -> None:
+    from discord_mcp.discord_api import PostUnconfirmed
+
+    async def unclear(*a: object, **k: object) -> None:
+        raise PostUnconfirmed("x")
+
+    monkeypatch.setattr(fake, "send_message", unclear)
+    with pytest.raises(ValueError, match="check the channel before trying again"):
+        await reader.post_message(ENG, "hi", member)
+
+
 async def test_client_rate_limit_waits_are_bounded(monkeypatch) -> None:
     import httpx
 

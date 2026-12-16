@@ -8,7 +8,9 @@
    The operator approves with scripts/approve_server.py; the admin can come back to this
    page to see the status.
 
-Nothing else is stored (no user IDs, no tokens). The sign-in state lives in a short-lived signed value, not a database.
+No token is stored, and the request doesn't say who made it. A per-person daily counter and the
+30-day logs hold the admin's Discord user ID. People the operator blocked can't make requests.
+The sign-in state lives in a short-lived signed value, not a database.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from starlette.responses import HTMLResponse, Response
 
 from discord_mcp.approvals import COLLECTION, REQUESTS, DynamoDBApprovals
 from discord_mcp.permissions import ADMINISTRATOR
+from discord_mcp.rate_limit import RateLimited, RateLimiter
 
 log = logging.getLogger("discord_mcp")
 
@@ -44,11 +47,18 @@ SESSION_SECONDS = 15 * 60
 PATH = "/request-access"
 CALLBACK = "/request-access/callback"
 
+BLOCKED = "This account can't request access."
+
 DECLARATIONS = {
     "not_age_restricted": "This server isn't age-restricted and has no adult content where the bot can see.",
     "not_for_children": "This server isn't aimed at children, and its members are 13 or older (Discord's minimum).",
     "no_sensitive": "We won't let the bot see channels with health, medical or other sensitive information.",
 }
+
+
+def _same(a: str, b: str) -> bool:
+    """Constant-time comparison that also accepts non-ASCII input (compare_digest on str doesn't)."""
+    return hmac.compare_digest(a.encode("utf-8", "replace"), b.encode("utf-8", "replace"))
 
 
 def manages(guild: dict[str, Any]) -> bool:
@@ -75,8 +85,8 @@ class Signer:
 
     def loads(self, token: str) -> dict[str, Any] | None:
         body, _, sig = token.partition(".")
-        good = hmac.new(self._key, body.encode(), hashlib.sha256).hexdigest()
-        if not sig or not hmac.compare_digest(sig, good):
+        good = hmac.new(self._key, body.encode("utf-8", "replace"), hashlib.sha256).hexdigest()
+        if not sig or not _same(sig, good):
             return None
         try:
             data = json.loads(base64.urlsafe_b64decode(body.encode()))
@@ -97,7 +107,7 @@ h1{{font-size:1.5rem}} .btn{{display:inline-block;background:#3f4fbf;color:#fff;
 label{{display:block;margin:.5rem 0}} fieldset{{border:1px solid #cbd2d9;border-radius:6px;margin:1rem 0}}
 .status{{color:#52606d;font-size:.9rem}} .note{{color:#52606d;font-size:.9rem;margin-top:2rem}}
 </style></head><body>{body}
-<p class="note">Unofficial connector, not affiliated with Discord. For a request we store only the server's ID and name, and the date.</p>
+<p class="note">Unofficial connector, not affiliated with Discord. For a request we store the server's ID and name, and the date. Our logs keep your Discord user ID for 30 days.</p>
 </body></html>"""
     return HTMLResponse(doc, status_code=status, headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
 
@@ -116,6 +126,7 @@ class RequestAccess:
         signing_key: str,
         store: DynamoDBApprovals,
         notify: Callable[[str], None],
+        limiter: RateLimiter,
         http: httpx.AsyncClient | None = None,
     ) -> None:
         self._client_id = client_id
@@ -124,6 +135,7 @@ class RequestAccess:
         self._signer = Signer(signing_key)
         self._store = store
         self._notify = notify
+        self._limiter = limiter
         self._http = http or httpx.AsyncClient(timeout=15)
 
     # --- GET /request-access ---
@@ -155,18 +167,22 @@ class RequestAccess:
         state = self._signer.loads(request.query_params.get("state", ""))
         nonce = request.cookies.get(STATE_COOKIE, "")
         code = request.query_params.get("code", "")
-        if not state or not nonce or not hmac.compare_digest(str(state.get("n")), nonce) or not code:
+        if request.query_params.get("error"):
+            return _error("You didn't finish signing in with Discord, so nothing was sent.")
+        if not state or not nonce or not _same(str(state.get("n")), nonce) or not code:
             return _error("That sign-in link expired or didn't come from this page.")
         try:
             token = await self._exchange(code)
             try:
-                user, guilds = await self._me(token)
+                user_id, guilds = await self._me(token)
             finally:
                 await self._revoke(token)
         except (httpx.HTTPError, ValueError, KeyError):
             log.info("request-access sign-in failed")
             return _error("Discord sign-in didn't work. Please try again.", 502)
 
+        if await self._blocked(user_id):
+            return _error(BLOCKED, 403)
         managed = [g for g in guilds if manages(g) and str(g.get("id", "")).isdigit()][:200]
         if not managed:
             return _error("You don't own or manage any Discord server, so there's nothing to request.", 403)
@@ -179,7 +195,7 @@ class RequestAccess:
             rows.append(f'<label><input type="radio" name="server_id" value="{gid}" required{disabled}> {label}</label>')
         session = self._signer.dumps(
             {
-                "u": str(user.get("id")),
+                "u": user_id,
                 "g": [str(g["id"]) for g in managed],
                 "names": {str(g["id"]): str(g.get("name") or "")[:100] for g in managed},
                 "n": nonce,
@@ -205,7 +221,7 @@ class RequestAccess:
         form = await request.form()
         session = self._signer.loads(str(form.get("session", "")))
         nonce = request.cookies.get(STATE_COOKIE, "")
-        if not session or not nonce or not hmac.compare_digest(str(session.get("n")), nonce):
+        if not session or not nonce or not _same(str(session.get("n")), nonce):
             return _error("This form expired. Please sign in again.")
         gid = str(form.get("server_id", ""))
         names: dict[str, str] = session.get("names", {})
@@ -213,14 +229,21 @@ class RequestAccess:
             return _error("Please pick one of the servers you manage.", 403)
         if any(form.get(key) != "yes" for key in DECLARATIONS):
             return _error("Please confirm all three points.")
+        user_id = str(session.get("u"))
+        if await self._blocked(user_id):
+            return _error(BLOCKED, 403)
         status = await self._status(gid)
         if status == "not requested":
+            try:
+                await self._limiter.hit(user_id)
+            except RateLimited:
+                return _error("You've sent several requests today. Please try again tomorrow.", 429)
             await self._add_request(gid, names.get(gid, ""))
             try:
                 self._notify(gid)
             except Exception:  # the request is saved; a missed notice shows up in list-requests
                 log.warning("request-access notify failed server=%s", gid)
-            log.info("request-access requested server=%s user=%s", gid, session.get("u"))
+            log.info("request-access requested server=%s user=%s", gid, user_id)
             status = "pending"
         resp = _page(
             "Request received",
@@ -232,6 +255,13 @@ class RequestAccess:
         return resp
 
     # --- helpers ---
+    async def _blocked(self, user_id: str) -> bool:
+        try:
+            return await self._store.is_blocked_user(user_id)
+        except Exception:  # store unreachable: deny
+            log.warning("request-access block check failed user=%s", user_id)
+            return True
+
     async def _status(self, guild_id: str) -> str:
         if await self._store.has(COLLECTION, guild_id):
             return "approved"
@@ -252,7 +282,7 @@ class RequestAccess:
         resp.raise_for_status()
         return str(resp.json()["access_token"])
 
-    async def _me(self, token: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    async def _me(self, token: str) -> tuple[str, list[dict[str, Any]]]:
         headers = {"Authorization": f"Bearer {token}"}
         user = await self._http.get(f"{API}/users/@me", headers=headers)
         guilds = await self._http.get(f"{API}/users/@me/guilds", headers=headers, params={"limit": "200"})
@@ -261,7 +291,7 @@ class RequestAccess:
         data = guilds.json()
         if not isinstance(data, list):
             raise ValueError("unexpected guilds shape")
-        return user.json(), [g for g in data if isinstance(g, dict)]
+        return str(user.json()["id"]), [g for g in data if isinstance(g, dict)]
 
     async def _revoke(self, token: str) -> None:
         try:

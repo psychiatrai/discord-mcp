@@ -13,7 +13,7 @@
    - **What we approve:** only servers that aren't age-restricted or aimed at children, and that won't use
      the bot in channels with health or other sensitive information.
    - **Until then:** a server we haven't approved gets nothing, even if the bot was added to it.
-   - **Age-restricted servers and channels** are never read or posted in.
+   - **Age-restricted channels, and servers Discord marks as age-restricted or explicit,** are never read or posted in.
 
    Server admins decide which channels the bot can see. Don't use it in a server unless an admin added the bot.
 3. **Your responsibilities.** Follow Discord's Terms of Service and Community Guidelines and your Claude

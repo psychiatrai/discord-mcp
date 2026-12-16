@@ -11,7 +11,8 @@ import pytest
 from starlette.applications import Starlette
 from starlette.routing import Route
 
-from discord_mcp.approvals import COLLECTION, REQUESTS, DynamoDBApprovals
+from discord_mcp.approvals import BLOCKED_USERS, COLLECTION, REQUESTS, DynamoDBApprovals
+from discord_mcp.rate_limit import MemoryRateLimiter
 from discord_mcp.request_access import CALLBACK, PATH, STATE_COOKIE, RequestAccess, Signer, manages
 from tests.test_access_controls import FakeTable
 
@@ -47,6 +48,7 @@ def setup() -> tuple[httpx.AsyncClient, FakeTable, list[str], list[str]]:
     ra = RequestAccess(
         client_id="123", client_secret="test-secret", base_url="https://mcp.example.test",
         signing_key="test-signing-key", store=store, notify=notified.append,
+        limiter=MemoryRateLimiter(1),
         http=httpx.AsyncClient(transport=httpx.MockTransport(discord_handler(calls))),
     )
     app = Starlette(routes=[
@@ -131,6 +133,49 @@ async def test_approved_servers_show_status_and_cant_rerequest(setup) -> None:
     assert "(approved)" in page
     resp = await client.post(PATH, data={"session": _session(page), "server_id": OWNED, **ALL_YES})
     assert "approved" in resp.text and notified == []
+
+
+def _block(table: FakeTable) -> None:
+    table.items[(BLOCKED_USERS, ADMIN_USER)] = {"collection": {"S": BLOCKED_USERS}, "key": {"S": ADMIN_USER}}
+
+
+async def test_blocked_person_sees_no_servers(setup) -> None:
+    client, table, _, _ = setup
+    _block(table)
+    start = await client.get(PATH)
+    state = re.search(r"state=([^&\"]+)", start.text)
+    assert state
+    page = await client.get(CALLBACK, params={"code": "abc", "state": httpx.QueryParams(f"s={state.group(1)}")["s"]})
+    assert page.status_code == 403 and MANAGED not in page.text
+
+
+async def test_person_blocked_after_sign_in_cannot_submit(setup, monkeypatch) -> None:
+    from discord_mcp import approvals
+
+    client, table, _, notified = setup
+    page = await _sign_in(client)
+    _block(table)
+    monkeypatch.setattr(approvals, "CACHE_SECONDS", 0.0)  # as if the one-minute cache had run out
+    resp = await client.post(PATH, data={"session": _session(page), "server_id": MANAGED, **ALL_YES})
+    assert resp.status_code == 403 and notified == [] and (REQUESTS, MANAGED) not in table.items
+
+
+async def test_daily_request_limit(setup) -> None:
+    client, table, _, notified = setup
+    first = await _sign_in(client)
+    assert (await client.post(PATH, data={"session": _session(first), "server_id": MANAGED, **ALL_YES})).status_code == 200
+    second = await _sign_in(client)
+    resp = await client.post(PATH, data={"session": _session(second), "server_id": OWNED, **ALL_YES})
+    assert resp.status_code == 429 and notified == [MANAGED] and (REQUESTS, OWNED) not in table.items
+
+
+async def test_non_ascii_and_cancelled_sign_in_get_a_page_not_a_crash(setup) -> None:
+    client, _, calls, _ = setup
+    assert (await client.get(CALLBACK, params={"code": "x", "state": "abc.\u00e9"})).status_code == 400
+    assert (await client.post(PATH, data={"session": "a.\u00e9"})).status_code == 400
+    cancelled = await client.get(CALLBACK, params={"error": "access_denied", "state": "x"})
+    assert cancelled.status_code == 400 and "finish signing in" in cancelled.text
+    assert calls == []
 
 
 def test_manages() -> None:

@@ -39,7 +39,7 @@ Resources:
 
   OAuthTable:
     Type: AWS::DynamoDB::Table
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate  # a failed first deploy leaves no table behind
     UpdateReplacePolicy: Retain
     Properties:
       TableName: discord-mcp-oauth
@@ -72,7 +72,8 @@ Resources:
       MemorySize: 512
       Timeout: 60
       # No reserved concurrency: new accounts can't reserve any (AWS keeps 100 unreserved and a new
-      # account's total may be just 10). Per-person read and post limits cap abuse instead.
+      # account's total may be just 10). Signed-in people have read and post limits. The sign-in and
+      # Request access pages are open to anyone and have no cap, so watch the account's billing alerts.
       Layers:
         - !Sub arn:aws:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerArm64:30
       Environment:
@@ -135,9 +136,10 @@ Resources:
             {"type": "metric", "x": 0, "y": 14, "width": 12, "height": 6, "properties": {
               "title": "Calls by tool and outcome", "region": "${AWS::Region}", "stat": "Sum", "period": 86400,
               "metrics": [[{"expression": "SEARCH('{DiscordMCP,Tool,Outcome} MetricName=\"Calls\"', 'Sum', 86400)", "id": "e1"}]]}},
-            {"type": "metric", "x": 12, "y": 14, "width": 12, "height": 6, "properties": {
-              "title": "Calls by server", "region": "${AWS::Region}", "stat": "Sum", "period": 86400,
-              "metrics": [[{"expression": "SEARCH('{DiscordMCP,ServerId} MetricName=\"Calls\"', 'Sum', 86400)", "id": "e2"}]]}}
+            {"type": "log", "x": 12, "y": 14, "width": 12, "height": 6, "properties": {
+              "title": "Calls per server and day",
+              "region": "${AWS::Region}", "view": "table",
+              "query": "SOURCE '${LogGroup}' | filter event = 'tool_call' and ispresent(ServerId) | stats count(*) as calls, count_distinct(user) as people by bin(1d) as day, ServerId | sort day desc"}}
           ]
         }
 

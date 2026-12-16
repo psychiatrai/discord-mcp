@@ -13,7 +13,7 @@ when you ask it to, and post messages where your server admins allow it. Use it 
   given the bot **Send Messages**. There's no code that edits, deletes, reacts, sends DMs or changes settings.
 - **Posting is clearly labelled and can't ping.** Posts come from the bot and end with
   "Posted via Claude for @you". @everyone, @here, role and user mentions never notify anyone.
-  Each person can post at most 10 times a minute, and make at most 60 read requests a minute.
+  Each person can make at most 10 posts and 60 read requests in each clock minute.
   Claude asks you before each post, unless you have set this tool to always allow. Keep that approval on:
   a message Claude reads could try to trick it into posting.
 - **You only see (and post) what you already could.** You sign in with Discord. For every request, the server
@@ -22,14 +22,14 @@ when you ask it to, and post messages where your server admins allow it. Use it 
   only where both you and the bot may send messages.
   Private threads and DMs are never readable.
 - **Only approved servers.** A server gets nothing until the operator of that copy has approved it, even if
-  the bot was added. Age-restricted servers and channels are skipped: never read or posted in.
+  the bot was added. Age-restricted channels, and servers Discord marks as age-restricted or explicit, are skipped: never read or posted in.
   The operator can also block a person after a misuse report.
 - **Server admins stay in control.** The bot sees only the channels an admin grants it.
   Kick the bot and access stops at once.
 - **No message storage.** Messages go from Discord straight to Claude and are never written to disk.
   The only stored data is sign-in records (encrypted, removed after 30 days of no use; the database
-  deletes expired records within a few days) and per-minute counters of how many reads and posts
-  each person made (Discord user ID and a count only), plus the IDs and names of servers that asked for
+  deletes expired records within a few days) and short-lived counters of how many reads, posts
+  and access requests each person made (Discord user ID and a count only), plus the IDs and names of servers that asked for
   access or were approved, and the IDs of blocked people. Logs hold IDs and counts, never message text or search terms.
 
 What Claude does with the messages it reads is covered by your Claude plan's terms.
@@ -132,11 +132,15 @@ Your copy serves only servers you allow. Either set `AllowedGuildIds` (which bec
 
 To get an email when an admin requests access, also set `OperatorEmail=you@example.com`. AWS then sends
 that address a subscription email: open it and click **Confirm subscription**, or no notices arrive.
-The notice holds only the server ID. Without `OperatorEmail`, check `list-requests` yourself.
+The notice holds only the server ID. Each person can make 5 requests a day, and people you've blocked can't
+make any. Without `OperatorEmail`, check `list-requests` yourself.
 
 ### 5. Add it to Claude
 
 Follow "Use the hosted version", steps 4 and 5, with `<FunctionUrl>/mcp` as the URL.
+
+The DynamoDB table is kept if you delete the stack, so sign-ins and approvals aren't lost by accident. To
+deploy the stack again afterwards, first delete the `discord-mcp-oauth` table or import it into the new stack.
 
 It runs on Lambda, DynamoDB on demand and one secret, so a small team's cost is about
 $0.40 a month for the secret plus a few cents.
@@ -166,7 +170,7 @@ When `AllowedGuildIds` is set, that list is used instead, and approvals and bloc
 
 The deploy creates a CloudWatch dashboard named `discord-mcp-usage`. It lists the servers using the
 connector by server ID, with calls, people, denied calls and errors for each, plus daily totals and calls
-per tool. Server names, message content and search terms are never logged, so they don't appear there.
+per tool. Per-server figures come from the logs, so they go back 30 days. Server names, message content and search terms are never logged, so they don't appear there.
 Calls to servers you haven't approved, or that are age-restricted, count in the overall totals only.
 
 ## Settings
@@ -184,9 +188,14 @@ Calls to servers you haven't approved, or that are age-restricted, count in the 
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install -e . pytest pytest-asyncio mypy "boto3-stubs[secretsmanager]"
+pip install --require-hashes -r requirements.txt
+pip install --no-deps -e .
+pip install pytest pytest-asyncio mypy "boto3-stubs[secretsmanager]"
 pytest -q && mypy src
 ```
+
+`requirements.txt` pins the exact versions that are tested and deployed. To update it, run
+`uv pip compile pyproject.toml --universal --python-version 3.13 --generate-hashes -o requirements.txt`.
 
 Tests use made-up IDs and a fake Discord. They never call Discord or AWS.
 

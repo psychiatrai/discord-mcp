@@ -62,3 +62,19 @@ async def test_read_counter_uses_its_own_collection() -> None:
     db = FakeDynamo()
     await DynamoDBRateLimiter("t", "us-east-1", 3, client=db, collection="read-rate").hit("700000000000000001")
     assert db.calls[0]["Key"]["collection"]["S"] == "read-rate"
+
+
+async def test_daily_window_counts_per_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    from discord_mcp import rate_limit
+
+    now = [86_400.0 * 100]
+    monkeypatch.setattr(rate_limit.time, "time", lambda: now[0])
+    db = FakeDynamo()
+    lim = DynamoDBRateLimiter("t", "us-east-1", 1, client=db, collection="request-rate", window_seconds=86_400)
+    await lim.hit("700000000000000001")
+    now[0] += 3600
+    with pytest.raises(RateLimited):
+        await lim.hit("700000000000000001")
+    now[0] += 86_400
+    await lim.hit("700000000000000001")
+    assert all(item["ttl"] - now[0] <= 2 * 86_400 for item in db.items.values())

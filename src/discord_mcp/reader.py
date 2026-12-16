@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
+import unicodedata
 from collections.abc import Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from discord_mcp.approvals import Approvals
-from discord_mcp.discord_api import DiscordClient, DiscordError
+from discord_mcp.discord_api import DiscordClient, DiscordError, PostUnconfirmed
 from discord_mcp.permissions import POST, POST_IN_THREAD, READ, can_read, channel_permissions, has
 from discord_mcp.rate_limit import MemoryRateLimiter, RateLimited, RateLimiter
 
@@ -38,13 +38,11 @@ PUBLIC_THREAD_TYPES = {10, 11}  # announcement and public threads
 PRIVATE_THREAD = 12
 READABLE_TYPES = {0, 5, 15}  # text, announcement, forum
 MAX_POST_CHARS = 2000
-AGE_RESTRICTED_SERVER = 3  # guild nsfw_level
+ADULT_SERVER_LEVELS = {1, 3}  # guild nsfw_level: explicit, age-restricted
 
 # The ID of the server the current tool call touched, for per-server usage totals.
 current_server: ContextVar[str | None] = ContextVar("current_server", default=None)
 ATTRIBUTION = "-# Posted via Claude for"
-# A line that looks like our attribution, so a post can't pretend to be for someone else.
-_FAKE_ATTRIBUTION = re.compile(r"^\s*-#\s*posted via claude\b.*$", re.IGNORECASE | re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -72,6 +70,19 @@ def _timed_out(member: dict[str, Any]) -> bool:
     if when.tzinfo is None:
         when = when.replace(tzinfo=UTC)
     return when > datetime.now(UTC)
+
+
+def _without_fake_attribution(text: str) -> str:
+    """Drop lines that start like our attribution, so a post can't pretend to be for someone else.
+
+    Compares letters and digits only, so extra spaces, markdown or invisible characters don't help.
+    """
+
+    def fake(line: str) -> bool:
+        plain = unicodedata.normalize("NFKC", line).casefold()
+        return "".join(c for c in plain if c.isalnum()).startswith("postedviaclaude")
+
+    return "\n".join(line for line in text.splitlines() if not fake(line))
 
 
 def snowflake(value: str) -> str:
@@ -141,7 +152,7 @@ class Reader:
             )
         except DiscordError:
             raise AccessDenied() from None
-        if guild.get("nsfw_level") == AGE_RESTRICTED_SERVER:
+        if guild.get("nsfw_level") in ADULT_SERVER_LEVELS:
             raise AccessDenied()
         current_server.set(guild_id)
         return guild, member
@@ -313,6 +324,8 @@ class Reader:
         await self._count_read(caller)
         before = snowflake(before) if before else None
         after = snowflake(after) if after else None
+        if before and after:
+            raise ValueError("Use either before or after, not both.")  # Discord takes only one
         await self._check(channel_id, caller)
         limit = max(1, min(limit, self._max_messages))
         try:
@@ -364,7 +377,7 @@ class Reader:
     ) -> dict[str, Any]:
         """Post as the bot, attributed to the caller. Mentions never ping."""
         reply_to = snowflake(reply_to) if reply_to else None
-        body = _FAKE_ATTRIBUTION.sub("", text).strip()
+        body = _without_fake_attribution(text).strip()
         if not body:
             raise ValueError("Message is empty.")
         # Counted before the access check on purpose, so denied attempts can't be used to probe quickly.
@@ -378,6 +391,11 @@ class Reader:
             raise ValueError(f"Message is too long (Discord allows {MAX_POST_CHARS} characters including the attribution).")
         try:
             sent = await self._client.send_message(channel_id, content, reply_to)
+        except PostUnconfirmed:
+            log.warning("post_message unconfirmed user=%s channel=%s", caller.user_id, channel_id)
+            raise ValueError(
+                "Discord didn't confirm this post. It may have gone through: check the channel before trying again."
+            ) from None
         except DiscordError:
             raise AccessDenied() from None
         log.info("post_message user=%s channel=%s message=%s", caller.user_id, channel_id, sent.get("id"))

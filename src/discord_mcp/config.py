@@ -41,5 +41,6 @@ MAX_SEARCH_SCAN = 1000
 MAX_CONTENT_CHARS = 4000
 MAX_SERVERS_CHECKED = 100  # servers listed per call
 POSTS_PER_MINUTE = 10  # per person, shared across all running copies
+ACCESS_REQUESTS_PER_DAY = 5  # per person, on the Request access page
 READS_PER_MINUTE = 60  # per person; protects the bot's shared Discord allowance
 MAX_RESULT_CHARS = 100_000  # total message text per tool result

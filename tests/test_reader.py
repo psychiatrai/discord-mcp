@@ -89,6 +89,12 @@ async def test_rejects_malformed_ids(reader: Reader, fake: FakeDiscord, bad: str
     assert fake.content_reads == []
 
 
+async def test_before_and_after_cannot_be_combined(reader: Reader, fake: FakeDiscord) -> None:
+    with pytest.raises(ValueError, match="not both"):
+        await reader.read_messages(ENG, member, before="500000000000000009", after="500000000000000001")
+    assert fake.content_reads == []
+
+
 async def test_list_servers_only_shared_with_bot(reader: Reader) -> None:
     assert [s["id"] for s in await reader.list_servers(member)] == [GUILD]
     assert await reader.list_servers(outsider) == []

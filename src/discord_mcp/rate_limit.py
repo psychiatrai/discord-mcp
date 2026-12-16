@@ -1,9 +1,9 @@
-"""Per-person limits on posts and on reads.
+"""Per-person limits on posts, reads and access requests.
 
 The hosted server runs as several copies at once, so the count must be shared:
-DynamoDBRateLimiter keeps one counter per Discord user per minute in the sign-in table.
-Each counter holds only a user ID, a count and an expiry time. It stops counting after
-2 minutes, and DynamoDB deletes it within a few days. No message content is stored.
+DynamoDBRateLimiter keeps one counter per Discord user per minute (per day for access requests) in the sign-in table.
+Each counter holds only a user ID, a count and an expiry time. It expires after two
+periods at most, and DynamoDB deletes it within a few days. No message content is stored.
 """
 
 from __future__ import annotations
@@ -41,10 +41,17 @@ class MemoryRateLimiter:
 
 
 class DynamoDBRateLimiter:
-    """Shared across all running copies: one atomic counter per user per minute."""
+    """Shared across all running copies: one atomic counter per user per clock minute (or other window)."""
 
     def __init__(
-        self, table: str, region: str, per_minute: int, client: Any = None, *, collection: str = "post-rate"
+        self,
+        table: str,
+        region: str,
+        limit: int,
+        client: Any = None,
+        *,
+        collection: str = "post-rate",
+        window_seconds: int = 60,
     ) -> None:
         if client is None:
             import boto3
@@ -52,22 +59,23 @@ class DynamoDBRateLimiter:
             client = boto3.client("dynamodb", region_name=region)
         self._client = client
         self._table = table
-        self._per_minute = per_minute
+        self._limit = limit
+        self._window = window_seconds
         self._collection = collection
 
     def _hit_sync(self, user_id: str) -> None:
-        minute = int(time.time() // 60)
+        period = int(time.time() // self._window)
         try:
             self._client.update_item(
                 TableName=self._table,
-                Key={"collection": {"S": self._collection}, "key": {"S": f"{user_id}:{minute}"}},
+                Key={"collection": {"S": self._collection}, "key": {"S": f"{user_id}:{period}"}},
                 UpdateExpression="ADD n :one SET #ttl = :ttl",
                 ConditionExpression="attribute_not_exists(n) OR n < :limit",
                 ExpressionAttributeNames={"#ttl": "ttl"},
                 ExpressionAttributeValues={
                     ":one": {"N": "1"},
-                    ":limit": {"N": str(self._per_minute)},
-                    ":ttl": {"N": str((minute + 2) * 60)},
+                    ":limit": {"N": str(self._limit)},
+                    ":ttl": {"N": str((period + 2) * self._window)},
                 },
             )
         except self._client.exceptions.ConditionalCheckFailedException:

@@ -166,7 +166,7 @@ def create_app() -> Any:
 
     logging.basicConfig(level=logging.INFO)
     # Library loggers stay quiet so tool arguments and payloads never reach the logs.
-    for name in ("fastmcp", "mcp", "httpx", "uvicorn"):
+    for name in ("fastmcp", "mcp", "httpx", "httpx2", "httpcore", "httpcore2", "uvicorn"):
         logging.getLogger(name).setLevel(logging.WARNING)
     if not (config.DISCORD_CLIENT_ID and config.BASE_URL):
         raise RuntimeError("DISCORD_CLIENT_ID and DISCORD_MCP_BASE_URL must be set")
@@ -229,6 +229,10 @@ def create_app() -> Any:
                 signing_key=secrets.jwt_signing_key,
                 store=approvals,
                 notify=request_access.sns_notifier(config.REQUESTS_TOPIC_ARN, config.AWS_REGION),
+                limiter=DynamoDBRateLimiter(
+                    config.DYNAMODB_TABLE, config.AWS_REGION, config.ACCESS_REQUESTS_PER_DAY,
+                    collection="request-rate", window_seconds=24 * 3600,
+                ),
             ),
         )
     return mcp.http_app(path="/mcp", stateless_http=True, json_response=True)

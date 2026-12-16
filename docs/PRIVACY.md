@@ -18,11 +18,18 @@ bot, with a line saying it was posted via Claude for you. That post then lives i
 | Your Discord user ID and sign-in tokens | To know it's you and check your Discord permissions | Encrypted in our database (AWS, United States) | Deleted within a few days after 30 days without use; sooner on request |
 | Claude's OAuth client registration | So Claude can sign you in | Same database | Deleted within a few days after 30 days without use |
 | Usage counters: your Discord user ID and how many reads and posts you made this minute | To limit reading to 60 and posting to 10 a minute | Same database | Stop counting after 2 minutes; deleted within a few days |
-| Approved servers: server ID and approval date | To know which servers may use the service | Same database | Until the server is removed |
+| Access requests: server ID, server name and request date | So we can review the request | Same database | Until we approve or decline it |
+| Approved servers: server ID, server name and approval date | To know which servers may use the service | Same database | Until the approval is revoked |
 | Blocked people: Discord user ID and date, only after a misuse report | To stop misuse | Same database | Until unblocked |
-| Logs: for each call, the time, tool, outcome, server ID and your Discord user ID; also channel and posted-message IDs and message counts | Usage totals per server, abuse checks, security and fixing errors | AWS CloudWatch | 30 days |
+| Logs: for each call, the time, tool, outcome, server ID and your Discord user ID; also channel and posted-message IDs and message counts. For each access request, the time, server ID and your Discord user ID | Usage totals per server, abuse checks, security and fixing errors | AWS CloudWatch | 30 days |
 
-Message content and search terms are never logged, and neither are server names.
+Message content and search terms are never logged, and neither are server names. Logs and usage totals hold IDs only.
+
+**Requesting access for a server:** when an admin signs in on the Request access page, we use their Discord
+sign-in token once, to check which servers they own or manage. We then ask Discord to revoke it, and we never
+store it. Discord cancels all of that person's sign-ins to this service at the same time, so an admin who already
+uses it in Claude may need to connect again. The page sets one cookie, which lasts up to 15 minutes, to keep that sign-in secure.
+When a request comes in, we get an email notice that holds only the server ID.
 
 ## What we don't keep
 

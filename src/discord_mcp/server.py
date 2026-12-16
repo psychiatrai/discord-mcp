@@ -216,4 +216,19 @@ def create_app() -> Any:
             config.DYNAMODB_TABLE, config.AWS_REGION, config.READS_PER_MINUTE, collection="read-rate"
         ),
     )
-    return build(reader, auth).http_app(path="/mcp", stateless_http=True, json_response=True)
+    mcp = build(reader, auth)
+    if isinstance(approvals, DynamoDBApprovals):  # hosted: admins request access on a web page
+        from discord_mcp import request_access
+
+        request_access.register(
+            mcp,
+            request_access.RequestAccess(
+                client_id=config.DISCORD_CLIENT_ID,
+                client_secret=secrets.client_secret,
+                base_url=config.BASE_URL,
+                signing_key=secrets.jwt_signing_key,
+                store=approvals,
+                notify=request_access.sns_notifier(config.REQUESTS_TOPIC_ARN, config.AWS_REGION),
+            ),
+        )
+    return mcp.http_app(path="/mcp", stateless_http=True, json_response=True)

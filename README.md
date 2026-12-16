@@ -29,8 +29,8 @@ when you ask it to, and post messages where your server admins allow it. Use it 
 - **No message storage.** Messages go from Discord straight to Claude and are never written to disk.
   The only stored data is sign-in records (encrypted, removed after 30 days of no use; the database
   deletes expired records within a few days) and per-minute counters of how many reads and posts
-  each person made (Discord user ID and a count only), plus the IDs of approved servers and blocked people.
-  Logs hold IDs and counts, never message text or search terms.
+  each person made (Discord user ID and a count only), plus the IDs and names of servers that asked for
+  access or were approved, and the IDs of blocked people. Logs hold IDs and counts, never message text or search terms.
 
 What Claude does with the messages it reads is covered by your Claude plan's terms.
 Discord doesn't allow its message content to be used for AI training, so if you're on a personal
@@ -56,11 +56,13 @@ Claude plan, turn off "Help improve Claude" in Claude's privacy settings.
 
 The hosted version is for people aged 18 or over, in servers we have approved.
 
-1. **Ask for access** (server admin): email info@psychiatr.ai with your server ID and confirm you're an
-   admin of that server. To copy the ID, turn on **Developer Mode** in Discord's **Advanced** settings,
-   then right-click the server and choose **Copy Server ID**. We approve servers that aren't age-restricted
-   or aimed at children, and that won't use the bot in channels with health or other sensitive information
-   (see the [terms](docs/TERMS.md)). Until we approve it, a server gets nothing, even if the bot was added.
+1. **Request access** (server admin): open `BASE_URL/request-access` *(link coming soon)* and sign in with
+   Discord. We check with Discord that you own the server or have **Manage Server** or **Administrator**
+   there, and list only those servers. Pick one and tick the three declarations: it isn't age-restricted,
+   it isn't aimed at children, and the bot won't be let into channels with health or other sensitive
+   information (see the [terms](docs/TERMS.md)). We approve requests by hand; open the page again to see the
+   status. Until we approve it, a server gets nothing, even if the bot was added.
+   If you already use the connector in Claude, this may sign you out there: click **Connect** again.
 2. **Invite the bot** (server admin): open the invite link *(coming soon)*. It asks for no permissions.
 3. **Pick channels** (server admin): in each channel or category Claude may read, open
    **Edit Channel > Permissions**, add the bot, and allow **View Channel** and **Read Message History**.
@@ -117,12 +119,20 @@ sam deploy --template-file template.yaml --stack-name discord-mcp --capabilities
 ```
 
 The output shows `FunctionUrl`. Deploy again with `BaseUrl=<FunctionUrl without the trailing slash>`
-added to `--parameter-overrides`, and add `<FunctionUrl>/auth/callback` under **OAuth2 > Redirects**
-in the Discord Developer Portal.
+added to `--parameter-overrides`. Then, in the Discord Developer Portal under **OAuth2 > Redirects**, add both:
+
+- `BASE_URL/auth/callback` (people connecting from Claude)
+- `BASE_URL/request-access/callback` (admins using the Request access page)
+
+`BASE_URL` is the same value you set as `BaseUrl`.
 
 Your copy serves only servers you allow. Either set `AllowedGuildIds` (which becomes
 `DISCORD_MCP_ALLOWED_GUILD_IDS`), or leave it empty and approve servers one by one (see
-"Approve servers and block people" below).
+"Approve servers and block people" below). The Request access page exists only when it's empty.
+
+To get an email when an admin requests access, also set `OperatorEmail=you@example.com`. AWS then sends
+that address a subscription email: open it and click **Confirm subscription**, or no notices arrive.
+The notice holds only the server ID. Without `OperatorEmail`, check `list-requests` yourself.
 
 ### 5. Add it to Claude
 
@@ -137,16 +147,20 @@ Run these with your own AWS credentials, with `AWS_REGION` set to the region you
 Changes take effect within a minute.
 
 ```bash
+python scripts/approve_server.py list-requests                # servers waiting for an answer
 python scripts/approve_server.py approve 123456789012345678   # a server ID
+python scripts/approve_server.py decline 123456789012345678   # drop the request
+python scripts/approve_server.py list                         # approved servers
 python scripts/approve_server.py revoke 123456789012345678
-python scripts/approve_server.py list
 python scripts/approve_server.py block-user 123456789012345678  # a Discord user ID
 python scripts/approve_server.py unblock-user 123456789012345678
 python scripts/approve_server.py list-blocked
 ```
 
-Before approving a server, check that the request came from one of its admins. When `AllowedGuildIds` is
-set, that list is used instead, and approvals and blocks made with the script are ignored.
+`approve` copies the server's name from its request, so `list` shows which ID is which. The page has already
+checked that the request came from someone who manages the server. If you approve a server that didn't use
+the page, check that yourself, and add `--name "Server name"` if you want a name in the list.
+When `AllowedGuildIds` is set, that list is used instead, and approvals and blocks made with the script are ignored.
 
 ### See who is using it
 
@@ -162,7 +176,8 @@ Calls to servers you haven't approved, or that are age-restricted, count in the 
 | `DISCORD_CLIENT_ID` | Discord application ID |
 | `DISCORD_MCP_BASE_URL` | Public URL of the server, no trailing slash |
 | `DISCORD_MCP_ALLOWED_GUILD_IDS` | Optional comma-separated server IDs to serve. When empty, approve servers with `scripts/approve_server.py` |
-| `DISCORD_MCP_TABLE` | DynamoDB table for sign-in records, approved servers and blocked people |
+| `DISCORD_MCP_TABLE` | DynamoDB table for sign-in records, access requests, approved servers and blocked people |
+| `DISCORD_MCP_REQUESTS_TOPIC_ARN` | Optional SNS topic for access request notices (the deploy sets it) |
 | `DISCORD_MCP_SECRET_ID` | Secrets Manager secret name (default `discord-mcp`) |
 
 ## Development

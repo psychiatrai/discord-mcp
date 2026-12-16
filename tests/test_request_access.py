@@ -1,0 +1,161 @@
+"""Request access page: only real server managers, signed forms, IDs-only records. Synthetic data only."""
+
+from __future__ import annotations
+
+import re
+import time
+from typing import Any
+
+import httpx
+import pytest
+from starlette.applications import Starlette
+from starlette.routing import Route
+
+from discord_mcp.approvals import COLLECTION, REQUESTS, DynamoDBApprovals
+from discord_mcp.request_access import CALLBACK, PATH, STATE_COOKIE, RequestAccess, Signer, manages
+from tests.test_access_controls import FakeTable
+
+OWNED = "100000000000000011"
+MANAGED = "100000000000000012"
+MEMBER_ONLY = "100000000000000013"
+ADMIN_USER = "700000000000000021"
+
+
+def discord_handler(calls: list[str]) -> Any:
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(f"{req.method} {req.url.path}")
+        if req.url.path.endswith("/oauth2/token"):
+            return httpx.Response(200, json={"access_token": "user-token", "token_type": "Bearer"})
+        if req.url.path.endswith("/oauth2/token/revoke"):
+            return httpx.Response(200, json={})
+        if req.url.path.endswith("/users/@me"):
+            return httpx.Response(200, json={"id": ADMIN_USER})
+        if req.url.path.endswith("/users/@me/guilds"):
+            return httpx.Response(200, json=[
+                {"id": OWNED, "name": "Owned <b>", "owner": True, "permissions": "0"},
+                {"id": MANAGED, "name": "Managed", "owner": False, "permissions": str(1 << 5)},
+                {"id": MEMBER_ONLY, "name": "Member only", "owner": False, "permissions": str(1 << 10)},
+            ])
+        return httpx.Response(404)
+    return handler
+
+
+@pytest.fixture
+def setup() -> tuple[httpx.AsyncClient, FakeTable, list[str], list[str]]:
+    table, calls, notified = FakeTable(), [], []
+    store = DynamoDBApprovals("t", "us-east-1", client=table)
+    ra = RequestAccess(
+        client_id="123", client_secret="test-secret", base_url="https://mcp.example.test",
+        signing_key="test-signing-key", store=store, notify=notified.append,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(discord_handler(calls))),
+    )
+    app = Starlette(routes=[
+        Route(PATH, ra.start, methods=["GET"]), Route(CALLBACK, ra.callback, methods=["GET"]),
+        Route(PATH, ra.submit, methods=["POST"]),
+    ])
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://mcp.example.test")
+    return client, table, calls, notified
+
+
+async def _sign_in(client: httpx.AsyncClient) -> str:
+    start = await client.get(PATH)
+    state = re.search(r"state=([^&\"]+)", start.text)
+    assert state and STATE_COOKIE in start.cookies
+    page = await client.get(CALLBACK, params={"code": "abc", "state": httpx.QueryParams(f"s={state.group(1)}")["s"]})
+    assert page.status_code == 200
+    return page.text
+
+
+def _session(page: str) -> str:
+    m = re.search(r'name="session" value="([^"]+)"', page)
+    assert m
+    return m.group(1).replace("&quot;", '"')
+
+
+ALL_YES = {"not_age_restricted": "yes", "not_for_children": "yes", "no_sensitive": "yes"}
+
+
+async def test_lists_only_managed_servers_and_revokes_token(setup) -> None:
+    client, _, calls, _ = setup
+    page = await _sign_in(client)
+    assert OWNED in page and MANAGED in page and MEMBER_ONLY not in page
+    assert "Owned &lt;b&gt;" in page  # server names are escaped
+    assert "POST /api/v10/oauth2/token/revoke" in calls  # the sign-in is cancelled straight away
+
+
+async def test_request_saved_as_ids_only_and_operator_notified(setup) -> None:
+    client, table, _, notified = setup
+    page = await _sign_in(client)
+    resp = await client.post(PATH, data={"session": _session(page), "server_id": MANAGED, **ALL_YES})
+    assert resp.status_code == 200 and "pending" in resp.text
+    assert set(table.items[(REQUESTS, MANAGED)]) == {"collection", "key", "added_on", "name"}
+    assert table.items[(REQUESTS, MANAGED)]["name"] == {"S": "Managed"}  # no user ID stored
+    assert notified == [MANAGED]
+    assert (COLLECTION, MANAGED) not in table.items  # a request never approves itself
+
+
+@pytest.mark.parametrize(
+    ("server_id", "extra", "status"),
+    [
+        (MEMBER_ONLY, ALL_YES, 403),  # not a server they manage
+        ("100000000000000099", ALL_YES, 403),  # not in their list at all
+        (MANAGED, {"not_age_restricted": "yes"}, 400),  # declarations missing
+    ],
+)
+async def test_bad_submissions_rejected(setup, server_id: str, extra: dict[str, str], status: int) -> None:
+    client, table, _, notified = setup
+    page = await _sign_in(client)
+    resp = await client.post(PATH, data={"session": _session(page), "server_id": server_id, **extra})
+    assert resp.status_code == status
+    assert table.items == {} and notified == []
+
+
+async def test_tampered_or_foreign_session_rejected(setup) -> None:
+    client, table, _, _ = setup
+    await _sign_in(client)
+    forged = Signer("other-key").dumps({"u": "1", "g": [MEMBER_ONLY], "n": "x", "exp": time.time() + 60})
+    resp = await client.post(PATH, data={"session": forged, "server_id": MEMBER_ONLY, **ALL_YES})
+    assert resp.status_code == 400 and table.items == {}
+
+
+async def test_callback_needs_matching_state(setup) -> None:
+    client, _, calls, _ = setup
+    resp = await client.get(CALLBACK, params={"code": "abc", "state": "garbage"})
+    assert resp.status_code == 400 and calls == []  # never talks to Discord
+
+
+async def test_approved_servers_show_status_and_cant_rerequest(setup) -> None:
+    client, table, _, notified = setup
+    table.items[(COLLECTION, OWNED)] = {"collection": {"S": COLLECTION}, "key": {"S": OWNED}}
+    page = await _sign_in(client)
+    assert "(approved)" in page
+    resp = await client.post(PATH, data={"session": _session(page), "server_id": OWNED, **ALL_YES})
+    assert "approved" in resp.text and notified == []
+
+
+def test_manages() -> None:
+    assert manages({"owner": True}) and manages({"permissions": str(1 << 3)}) and manages({"permissions": str(1 << 5)})
+    assert not manages({"permissions": str(1 << 10)}) and not manages({"permissions": "junk"})
+
+
+def test_signer_expiry() -> None:
+    s = Signer("k")
+    assert s.loads(s.dumps({"exp": time.time() + 5})) is not None
+    assert s.loads(s.dumps({"exp": time.time() - 1})) is None
+    assert s.loads("not.signed") is None
+
+
+def test_script_approve_clears_request_and_decline() -> None:
+    from scripts.approve_server import main
+
+    table = FakeTable()
+    store = DynamoDBApprovals("t", "us-east-1", client=table)
+    store.add(REQUESTS, OWNED, "2026-12-16", "Owned server")
+    store.add(REQUESTS, MANAGED, "2026-12-16")
+    assert sorted(store.list_ids(REQUESTS)) == [OWNED, MANAGED]
+    main(["approve", OWNED], store)
+    main(["decline", MANAGED], store)
+    assert store.list_ids(REQUESTS) == []
+    assert store.list_entries(COLLECTION) == [(OWNED, "Owned server")]  # name carried from the request
+    main(["block-user", ADMIN_USER, "--name", "ignored"], store)
+    assert "name" not in table.items[("blocked-user", ADMIN_USER)]  # never a name for people

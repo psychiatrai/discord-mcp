@@ -7,7 +7,9 @@
    The source code is public under the MIT licence; these terms cover only our hosted copy.
 2. **Who may use it.** You must be 18 or over, which is also Claude's own minimum age, and allowed to use
    Discord and Claude. Access is given server by server:
-   - **Asking:** a server admin emails info@psychiatr.ai with the server ID and confirms they are an admin.
+   - **Asking:** an admin of the server requests access on the Request access page. They sign in with
+     Discord, which tells us whether they own or manage the server, and they confirm the points below.
+   - **Deciding:** we review each request by hand. We may decline it, or revoke an approval later.
    - **What we approve:** only servers that aren't age-restricted or aimed at children, and that won't use
      the bot in channels with health or other sensitive information.
    - **Until then:** a server we haven't approved gets nothing, even if the bot was added to it.

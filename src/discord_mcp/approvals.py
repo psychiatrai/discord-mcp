@@ -3,7 +3,10 @@
 A server admin asks for access; the operator approves the server ID with
 scripts/approve_server.py. Servers that aren't approved get no access, even if the bot
 was added to them. After a misuse report, the operator can also block one person's
-Discord user ID. Only IDs and dates are stored, nothing else.
+Discord user ID. Admins ask for access on the Request access page (request_access.py),
+which records a pending request. Stored: IDs, dates and, for servers, the server's name as
+Discord gave it at request time (so the operator's list shows which ID is which). Logs and
+the usage dashboard use IDs only.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ from typing import Any, Protocol
 
 COLLECTION = "approved-server"
 BLOCKED_USERS = "blocked-user"
+REQUESTS = "server-request"  # pending requests from the Request access page
 CACHE_SECONDS = 60.0
 
 
@@ -58,6 +62,9 @@ class DynamoDBApprovals:
         item = self._client.get_item(TableName=self._table, Key=self._key(collection, id_), ConsistentRead=False)
         return "Item" in item
 
+    async def has(self, collection: str, id_: str) -> bool:
+        return await self._exists(collection, id_)
+
     async def _exists(self, collection: str, id_: str) -> bool:
         now = time.monotonic()
         cached = self._cache.get((collection, id_))
@@ -70,20 +77,36 @@ class DynamoDBApprovals:
     async def is_approved(self, guild_id: str) -> bool:
         return await self._exists(COLLECTION, guild_id)
 
+    def forget(self, collection: str, id_: str) -> None:
+        """Drop a cached answer after a change made by this process."""
+        self._cache.pop((collection, id_), None)
+
     async def is_blocked_user(self, user_id: str) -> bool:
         return await self._exists(BLOCKED_USERS, user_id)
 
     # --- operator actions (scripts/approve_server.py) ---
 
-    def add(self, collection: str, id_: str, date: str) -> None:
-        """date is when it was added (YYYY-MM-DD); nothing else is stored."""
-        self._client.put_item(TableName=self._table, Item={**self._key(collection, id_), "added_on": {"S": date}})
+    def add(self, collection: str, id_: str, date: str, name: str | None = None) -> None:
+        """date is when it was added (YYYY-MM-DD). name is only kept for servers."""
+        item: dict[str, Any] = {**self._key(collection, id_), "added_on": {"S": date}}
+        if name and collection != BLOCKED_USERS:
+            item["name"] = {"S": name[:100]}
+        self._client.put_item(TableName=self._table, Item=item)
+
+    def name_of(self, collection: str, id_: str) -> str | None:
+        item = self._client.get_item(TableName=self._table, Key=self._key(collection, id_)).get("Item") or {}
+        name = item.get("name", {}).get("S")
+        return str(name) if name else None
 
     def remove(self, collection: str, id_: str) -> None:
         self._client.delete_item(TableName=self._table, Key=self._key(collection, id_))
 
     def list_ids(self, collection: str) -> list[str]:
-        out: list[str] = []
+        return [id_ for id_, _ in self.list_entries(collection)]
+
+    def list_entries(self, collection: str) -> list[tuple[str, str]]:
+        """(ID, name) pairs; name is empty when none was saved."""
+        out: list[tuple[str, str]] = []
         kwargs: dict[str, Any] = {
             "TableName": self._table,
             "KeyConditionExpression": "#c = :c",
@@ -92,7 +115,7 @@ class DynamoDBApprovals:
         }
         while True:
             page = self._client.query(**kwargs)
-            out += [i["key"]["S"] for i in page.get("Items", [])]
+            out += [(i["key"]["S"], i.get("name", {}).get("S", "")) for i in page.get("Items", [])]
             if "LastEvaluatedKey" not in page:
                 return out
             kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]

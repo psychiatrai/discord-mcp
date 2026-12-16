@@ -29,6 +29,9 @@ ALLOWED_GUILD_IDS: frozenset[str] = _ids(os.environ.get("DISCORD_MCP_ALLOWED_GUI
 DYNAMODB_TABLE: str = os.environ.get("DISCORD_MCP_TABLE", "discord-mcp-oauth")
 AWS_REGION: str = os.environ.get("AWS_REGION", "us-east-1")
 
+# Optional SNS topic that emails the operator when a server admin requests access.
+REQUESTS_TOPIC_ARN: str = os.environ.get("DISCORD_MCP_REQUESTS_TOPIC_ARN", "")
+
 # Secrets Manager secret holding the JSON keys listed in app_secrets.py.
 SECRET_ID: str = os.environ.get("DISCORD_MCP_SECRET_ID", "discord-mcp")
 

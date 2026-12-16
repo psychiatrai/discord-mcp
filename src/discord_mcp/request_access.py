@@ -1,0 +1,302 @@
+"""Self-service "Request access" page for server admins.
+
+1. The admin signs in with Discord (identify + guilds; the token is used once, then revoked).
+2. We list only servers where Discord says they're the owner or have Manage Server.
+3. They confirm the server isn't age-restricted or aimed at children and won't use the
+   bot in channels with health or other sensitive information.
+4. The request is saved as the server ID, its name and the date, and the operator is notified.
+   The operator approves with scripts/approve_server.py; the admin can come back to this
+   page to see the status.
+
+Nothing else is stored (no user IDs, no tokens). The sign-in state lives in a short-lived signed value, not a database.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import datetime
+import hashlib
+import hmac
+import html
+import json
+import logging
+import secrets
+import time
+from collections.abc import Callable
+from typing import Any
+from urllib.parse import urlencode
+
+import httpx
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, Response
+
+from discord_mcp.approvals import COLLECTION, REQUESTS, DynamoDBApprovals
+from discord_mcp.permissions import ADMINISTRATOR
+
+log = logging.getLogger("discord_mcp")
+
+API = "https://discord.com/api/v10"
+AUTHORIZE = "https://discord.com/oauth2/authorize"
+MANAGE_GUILD = 1 << 5
+STATE_COOKIE = "ra_state"
+SESSION_SECONDS = 15 * 60
+PATH = "/request-access"
+CALLBACK = "/request-access/callback"
+
+DECLARATIONS = {
+    "not_age_restricted": "This server isn't age-restricted and has no adult content where the bot can see.",
+    "not_for_children": "This server isn't aimed at children, and its members are 13 or older (Discord's minimum).",
+    "no_sensitive": "We won't let the bot see channels with health, medical or other sensitive information.",
+}
+
+
+def manages(guild: dict[str, Any]) -> bool:
+    """True if Discord says the signed-in person owns the server or has Manage Server there."""
+    if guild.get("owner") is True:
+        return True
+    try:
+        perms = int(guild.get("permissions") or 0)
+    except (TypeError, ValueError):
+        return False
+    return bool(perms & (MANAGE_GUILD | ADMINISTRATOR))
+
+
+class Signer:
+    """Signs small JSON payloads so the browser can carry them without us storing anything."""
+
+    def __init__(self, key: str) -> None:
+        self._key = hashlib.sha256(f"request-access:{key}".encode()).digest()
+
+    def dumps(self, data: dict[str, Any]) -> str:
+        body = base64.urlsafe_b64encode(json.dumps(data, separators=(",", ":")).encode()).decode()
+        sig = hmac.new(self._key, body.encode(), hashlib.sha256).hexdigest()
+        return f"{body}.{sig}"
+
+    def loads(self, token: str) -> dict[str, Any] | None:
+        body, _, sig = token.partition(".")
+        good = hmac.new(self._key, body.encode(), hashlib.sha256).hexdigest()
+        if not sig or not hmac.compare_digest(sig, good):
+            return None
+        try:
+            data = json.loads(base64.urlsafe_b64decode(body.encode()))
+        except ValueError:
+            return None
+        if not isinstance(data, dict) or float(data.get("exp", 0)) < time.time():
+            return None
+        return data
+
+
+def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
+    doc = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(title)}</title>
+<style>
+body{{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;color:#1f2933}}
+h1{{font-size:1.5rem}} .btn{{display:inline-block;background:#3f4fbf;color:#fff;padding:.6rem 1rem;border:0;border-radius:6px;text-decoration:none;font-size:1rem;cursor:pointer}}
+label{{display:block;margin:.5rem 0}} fieldset{{border:1px solid #cbd2d9;border-radius:6px;margin:1rem 0}}
+.status{{color:#52606d;font-size:.9rem}} .note{{color:#52606d;font-size:.9rem;margin-top:2rem}}
+</style></head><body>{body}
+<p class="note">Unofficial connector, not affiliated with Discord. For a request we store only the server's ID and name, and the date.</p>
+</body></html>"""
+    return HTMLResponse(doc, status_code=status, headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
+
+
+def _error(message: str, status: int = 400) -> HTMLResponse:
+    return _page("Request access", f'<h1>Request access</h1><p>{html.escape(message)}</p><p><a href="{PATH}">Start again</a></p>', status)
+
+
+class RequestAccess:
+    def __init__(
+        self,
+        *,
+        client_id: str,
+        client_secret: str,
+        base_url: str,
+        signing_key: str,
+        store: DynamoDBApprovals,
+        notify: Callable[[str], None],
+        http: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._client_id = client_id
+        self._client_secret = client_secret
+        self._redirect = f"{base_url}{CALLBACK}"
+        self._signer = Signer(signing_key)
+        self._store = store
+        self._notify = notify
+        self._http = http or httpx.AsyncClient(timeout=15)
+
+    # --- GET /request-access ---
+    async def start(self, request: Request) -> Response:
+        nonce = secrets.token_urlsafe(16)
+        state = self._signer.dumps({"n": nonce, "exp": time.time() + SESSION_SECONDS})
+        url = AUTHORIZE + "?" + urlencode(
+            {
+                "client_id": self._client_id,
+                "response_type": "code",
+                "scope": "identify guilds",
+                "redirect_uri": self._redirect,
+                "state": state,
+                "prompt": "none",
+            }
+        )
+        body = (
+            "<h1>Request access for your Discord server</h1>"
+            "<p>Server owners and people with <strong>Manage Server</strong> can ask for the Claude connector "
+            "to be turned on for their server. Sign in with Discord to pick the server.</p>"
+            f'<p><a class="btn" href="{html.escape(url)}">Sign in with Discord</a></p>'
+        )
+        resp = _page("Request access", body)
+        resp.set_cookie(STATE_COOKIE, nonce, max_age=SESSION_SECONDS, httponly=True, secure=True, samesite="lax", path=PATH)
+        return resp
+
+    # --- GET /request-access/callback ---
+    async def callback(self, request: Request) -> Response:
+        state = self._signer.loads(request.query_params.get("state", ""))
+        nonce = request.cookies.get(STATE_COOKIE, "")
+        code = request.query_params.get("code", "")
+        if not state or not nonce or not hmac.compare_digest(str(state.get("n")), nonce) or not code:
+            return _error("That sign-in link expired or didn't come from this page.")
+        try:
+            token = await self._exchange(code)
+            try:
+                user, guilds = await self._me(token)
+            finally:
+                await self._revoke(token)
+        except (httpx.HTTPError, ValueError, KeyError):
+            log.info("request-access sign-in failed")
+            return _error("Discord sign-in didn't work. Please try again.", 502)
+
+        managed = [g for g in guilds if manages(g) and str(g.get("id", "")).isdigit()][:200]
+        if not managed:
+            return _error("You don't own or manage any Discord server, so there's nothing to request.", 403)
+        rows = []
+        for g in managed:
+            gid = str(g["id"])
+            status = await self._status(gid)
+            label = f"{html.escape(str(g.get('name') or gid))} <span class='status'>({status})</span>"
+            disabled = " disabled" if status != "not requested" else ""
+            rows.append(f'<label><input type="radio" name="server_id" value="{gid}" required{disabled}> {label}</label>')
+        session = self._signer.dumps(
+            {
+                "u": str(user.get("id")),
+                "g": [str(g["id"]) for g in managed],
+                "names": {str(g["id"]): str(g.get("name") or "")[:100] for g in managed},
+                "n": nonce,
+                "exp": time.time() + SESSION_SECONDS,
+            }
+        )
+        checks = "".join(
+            f'<label><input type="checkbox" name="{key}" value="yes" required> {html.escape(text)}</label>'
+            for key, text in DECLARATIONS.items()
+        )
+        body = (
+            "<h1>Choose a server</h1>"
+            f'<form method="post" action="{PATH}">'
+            f'<input type="hidden" name="session" value="{html.escape(session)}">'
+            f"<fieldset><legend>Servers you manage</legend>{''.join(rows)}</fieldset>"
+            f"<fieldset><legend>Please confirm</legend>{checks}</fieldset>"
+            '<button class="btn" type="submit">Request access</button></form>'
+        )
+        return _page("Request access", body)
+
+    # --- POST /request-access ---
+    async def submit(self, request: Request) -> Response:
+        form = await request.form()
+        session = self._signer.loads(str(form.get("session", "")))
+        nonce = request.cookies.get(STATE_COOKIE, "")
+        if not session or not nonce or not hmac.compare_digest(str(session.get("n")), nonce):
+            return _error("This form expired. Please sign in again.")
+        gid = str(form.get("server_id", ""))
+        names: dict[str, str] = session.get("names", {})
+        if gid not in session.get("g", []):
+            return _error("Please pick one of the servers you manage.", 403)
+        if any(form.get(key) != "yes" for key in DECLARATIONS):
+            return _error("Please confirm all three points.")
+        status = await self._status(gid)
+        if status == "not requested":
+            await self._add_request(gid, names.get(gid, ""))
+            try:
+                self._notify(gid)
+            except Exception:  # the request is saved; a missed notice shows up in list-requests
+                log.warning("request-access notify failed server=%s", gid)
+            log.info("request-access requested server=%s user=%s", gid, session.get("u"))
+            status = "pending"
+        resp = _page(
+            "Request received",
+            "<h1>Request received</h1>"
+            f"<p>Status: <strong>{html.escape(status)}</strong>. We review requests by hand. Come back to "
+            f'<a href="{PATH}">this page</a> to check; once it says approved, members can sign in from Claude.</p>',
+        )
+        resp.delete_cookie(STATE_COOKIE, path=PATH)
+        return resp
+
+    # --- helpers ---
+    async def _status(self, guild_id: str) -> str:
+        if await self._store.has(COLLECTION, guild_id):
+            return "approved"
+        if await self._store.has(REQUESTS, guild_id):
+            return "pending"
+        return "not requested"
+
+    async def _add_request(self, guild_id: str, name: str) -> None:
+        await asyncio.to_thread(self._store.add, REQUESTS, guild_id, datetime.date.today().isoformat(), name)
+        self._store.forget(REQUESTS, guild_id)
+
+    async def _exchange(self, code: str) -> str:
+        resp = await self._http.post(
+            f"{API}/oauth2/token",
+            data={"grant_type": "authorization_code", "code": code, "redirect_uri": self._redirect},
+            auth=(self._client_id, self._client_secret),
+        )
+        resp.raise_for_status()
+        return str(resp.json()["access_token"])
+
+    async def _me(self, token: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        headers = {"Authorization": f"Bearer {token}"}
+        user = await self._http.get(f"{API}/users/@me", headers=headers)
+        guilds = await self._http.get(f"{API}/users/@me/guilds", headers=headers, params={"limit": "200"})
+        user.raise_for_status()
+        guilds.raise_for_status()
+        data = guilds.json()
+        if not isinstance(data, list):
+            raise ValueError("unexpected guilds shape")
+        return user.json(), [g for g in data if isinstance(g, dict)]
+
+    async def _revoke(self, token: str) -> None:
+        try:
+            await self._http.post(
+                f"{API}/oauth2/token/revoke",
+                data={"token": token, "token_type_hint": "access_token"},
+                auth=(self._client_id, self._client_secret),
+            )
+        except httpx.HTTPError:
+            log.info("request-access token revoke failed")
+
+
+def sns_notifier(topic_arn: str, region: str) -> Callable[[str], None]:
+    """Email the operator through an SNS topic. The notice holds only the server ID."""
+    if not topic_arn:
+        return lambda guild_id: log.info("request-access pending server=%s (no topic set)", guild_id)
+    import boto3
+
+    sns = boto3.client("sns", region_name=region)
+
+    def notify(guild_id: str) -> None:
+        sns.publish(
+            TopicArn=topic_arn,
+            Subject="Discord connector: new server access request",
+            Message=(
+                f"Server {guild_id} asked for access.\n\n"
+                f"Approve: python scripts/approve_server.py approve {guild_id}\n"
+                f"Decline: python scripts/approve_server.py decline {guild_id}\n"
+            ),
+        )
+
+    return notify
+
+
+def register(mcp: Any, ra: RequestAccess) -> None:
+    mcp.custom_route(PATH, methods=["GET"])(ra.start)
+    mcp.custom_route(CALLBACK, methods=["GET"])(ra.callback)
+    mcp.custom_route(PATH, methods=["POST"])(ra.submit)

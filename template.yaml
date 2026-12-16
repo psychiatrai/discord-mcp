@@ -10,12 +10,33 @@ Parameters:
     Type: String
     Default: ""
     Description: Public URL of this server without a trailing slash (the FunctionUrl output; set on the second deploy)
+  OperatorEmail:
+    Type: String
+    Default: ""
+    Description: Optional email that gets a notice when a server admin requests access (confirm the SNS email once).
   AllowedGuildIds:
     Type: String
     Default: ""
-    Description: Optional comma-separated Discord server IDs this copy serves. When empty, approve servers with scripts/approve_server.py.
+    Description: Optional comma-separated Discord server IDs for self-hosting. Empty means servers must be approved (Request access page).
+
+Conditions:
+  HasOperatorEmail: !Not [!Equals [!Ref OperatorEmail, ""]]
 
 Resources:
+  AccessRequestsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: discord-mcp-access-requests
+      KmsMasterKeyId: alias/aws/sns
+
+  AccessRequestsEmail:
+    Type: AWS::SNS::Subscription
+    Condition: HasOperatorEmail
+    Properties:
+      TopicArn: !Ref AccessRequestsTopic
+      Protocol: email
+      Endpoint: !Ref OperatorEmail
+
   OAuthTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
@@ -64,6 +85,7 @@ Resources:
           DISCORD_MCP_ALLOWED_GUILD_IDS: !Ref AllowedGuildIds
           DISCORD_MCP_TABLE: !Ref OAuthTable
           DISCORD_MCP_SECRET_ID: discord-mcp
+          DISCORD_MCP_REQUESTS_TOPIC_ARN: !Ref AccessRequestsTopic
           PYTHONPATH: /var/task
       FunctionUrlConfig:
         AuthType: NONE  # OAuth is enforced by the app; every MCP call needs a valid token
@@ -84,6 +106,9 @@ Resources:
                 - dynamodb:DescribeTable
                 - dynamodb:DescribeTimeToLive
               Resource: !GetAtt OAuthTable.Arn
+            - Effect: Allow
+              Action: sns:Publish
+              Resource: !Ref AccessRequestsTopic
 
   # Usage totals for the operator: counts by tool and by server ID, active people per server.
   # Built from the counts each call writes; no message content or server name is ever logged.

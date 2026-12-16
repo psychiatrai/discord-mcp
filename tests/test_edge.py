@@ -1,0 +1,62 @@
+"""The CloudFront function in template.yaml: only our own paths and cookies get through. Runs it with Node."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import textwrap
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+NODE = shutil.which("node")
+TEMPLATE = (Path(__file__).parent.parent / "template.yaml").read_text()
+
+PLATFORM = "platform_session"  # a cookie another site set for the whole domain
+PUBLIC = {"ra_state", "__Host-MCP_CONSENT_STATE_ab12", "__Host-MCP_APPROVED_CLIENTS"}
+OPERATOR = "__Host-admin"
+
+
+def edge(uri: str) -> dict[str, Any]:
+    """What the function passes on for a request that carries every kind of cookie."""
+    if NODE is None:
+        pytest.skip("needs Node")
+    m = re.search(r"FunctionCode: \|\n(.*?)\n\n  \w", TEMPLATE, re.S)
+    assert m
+    names = [PLATFORM, OPERATOR, *PUBLIC, "x__Host-admin", "ra_state2"]
+    event = {"request": {"method": "GET", "uri": uri, "cookies": {n: {"value": "1"} for n in names}}}
+    script = f"{textwrap.dedent(m.group(1))}\nconsole.log(JSON.stringify(handler({json.dumps(event)})));"
+    result: dict[str, Any] = json.loads(subprocess.run([NODE, "-e", script], capture_output=True, check=True).stdout)
+    return result
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "/discord/mcp", "/discord/authorize", "/discord/request-access/callback",
+        "/.well-known/oauth-protected-resource/discord/mcp", "/.well-known/oauth-authorization-server/discord",
+        "/discord/administrator", "/discord/%61dmin",  # not the operator page, so never its cookie
+    ],
+)
+def test_public_paths_get_only_the_public_cookies(uri: str) -> None:
+    request = edge(uri)
+    assert request["uri"] == uri and set(request["cookies"]) == PUBLIC
+
+
+@pytest.mark.parametrize("uri", ["/discord/admin", "/discord/admin/callback"])
+def test_operator_page_gets_only_its_own_cookie(uri: str) -> None:
+    assert set(edge(uri)["cookies"]) == {OPERATOR}
+
+
+def test_trailing_slash_is_dropped() -> None:
+    assert edge("/discord/admin/")["uri"] == "/discord/admin"
+
+
+@pytest.mark.parametrize(
+    "uri", ["/", "", "/discord", "/mcp", "/discordx/mcp", "/.env", "/.well-known/openid-configuration", "/x/discord/mcp"]
+)
+def test_everything_else_stops_at_the_edge(uri: str) -> None:
+    assert edge(uri) == {"statusCode": 404, "statusDescription": "Not Found"}

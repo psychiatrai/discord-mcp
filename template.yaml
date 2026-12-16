@@ -28,8 +28,28 @@ Parameters:
     Type: String
     Default: ""
     Description: Public URL of the operator page without a trailing slash (the AdminUrl output; set on the second deploy)
+  CustomDomain:
+    Type: String
+    Default: ""
+    Description: >-
+      Optional host name, such as connectors.example.com. The connector is then served through CloudFront at
+      https://HOST/discord and the operator page at https://HOST/discord/admin. BaseUrl and AdminBaseUrl are ignored.
+    AllowedPattern: "^([a-z0-9-]+(\\.[a-z0-9-]+)+)?$"
+  CertificateArn:
+    Type: String
+    Default: ""
+    Description: Needed with CustomDomain. An issued ACM certificate for that host, in us-east-1.
+    AllowedPattern: "^(arn:aws:acm:us-east-1:[0-9]{12}:certificate/[a-f0-9-]+)?$"
+
+Rules:
+  DomainNeedsCertificate:
+    RuleCondition: !Not [!Equals [!Ref CustomDomain, ""]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref CertificateArn, ""]]
+        AssertDescription: CustomDomain also needs CertificateArn.
 
 Conditions:
+  HasDomain: !Not [!Equals [!Ref CustomDomain, ""]]
   HasAdminPage: !And
     - !Not [!Equals [!Ref OperatorUserIds, ""]]
     - !Equals [!Ref AllowedGuildIds, ""]  # with a fixed list, there is nothing to approve
@@ -93,14 +113,17 @@ Resources:
         Variables:
           AWS_LAMBDA_EXEC_WRAPPER: /opt/bootstrap
           AWS_LWA_PORT: "8080"
-          AWS_LWA_READINESS_CHECK_PATH: /.well-known/oauth-authorization-server
+          AWS_LWA_READINESS_CHECK_PATH: /.well-known/oauth-authorization-server  # a 404 (with a path in the URL) also counts as ready
           DISCORD_CLIENT_ID: !Ref DiscordClientId
-          DISCORD_MCP_BASE_URL: !Ref BaseUrl
+          DISCORD_MCP_BASE_URL: !If [HasDomain, !Sub "https://${CustomDomain}/discord", !Ref BaseUrl]
           DISCORD_MCP_ALLOWED_GUILD_IDS: !Ref AllowedGuildIds
           DISCORD_MCP_TABLE: !Ref OAuthTable
           DISCORD_MCP_SECRET_ID: discord-mcp
           DISCORD_MCP_REQUESTS_TOPIC_ARN: !Ref AccessRequestsTopic
-          DISCORD_MCP_ADMIN_BASE_URL: !If [HasAdminPage, !Ref AdminBaseUrl, ""]  # link in the email notice
+          DISCORD_MCP_ADMIN_BASE_URL: !If  # link in the email notice
+            - HasAdminPage
+            - !If [HasDomain, !Sub "https://${CustomDomain}/discord/admin", !Ref AdminBaseUrl]
+            - ""
           PYTHONPATH: /var/task
       FunctionUrlConfig:
         AuthType: NONE  # OAuth is enforced by the app; every MCP call needs a valid token
@@ -165,7 +188,7 @@ Resources:
           AWS_LAMBDA_EXEC_WRAPPER: /opt/bootstrap
           AWS_LWA_PORT: "8080"
           DISCORD_CLIENT_ID: !Ref DiscordClientId
-          DISCORD_MCP_ADMIN_BASE_URL: !Ref AdminBaseUrl
+          DISCORD_MCP_ADMIN_BASE_URL: !If [HasDomain, !Sub "https://${CustomDomain}/discord/admin", !Ref AdminBaseUrl]
           DISCORD_MCP_OPERATOR_USER_IDS: !Ref OperatorUserIds
           DISCORD_MCP_TABLE: !Ref OAuthTable
           DISCORD_MCP_SECRET_ID: discord-mcp
@@ -201,6 +224,95 @@ Resources:
                   dynamodb:LeadingKeys: [server-request]
                 "Null":
                   dynamodb:LeadingKeys: "false"
+
+  # Optional: our own host name in front of both functions. The host may carry other connectors later, and
+  # sits beside other sites on the same domain, so only this connector's paths and cookies get through.
+  # No access logs: the sign-in callback URLs hold one-time codes. Nothing is cached.
+  # Both functions still check every sign-in themselves. CloudFront can't sign requests to them (origin
+  # access control), because that needs a hash of each POST body, which Claude and browsers don't send.
+  EdgeFunction:
+    Type: AWS::CloudFront::Function
+    Condition: HasDomain
+    Properties:
+      Name: discord-mcp-edge
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Only the connector's own paths and cookies
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        var DISCOVERY = /^\/\.well-known\/(oauth-protected-resource\/discord\/mcp|(oauth-authorization-server|openid-configuration)\/discord)$/;
+
+        function handler(event) {
+          var request = event.request;
+          if (request.uri.endsWith('/')) request.uri = request.uri.slice(0, -1);
+          var uri = request.uri;
+          if (!uri.startsWith('/discord/') && !DISCOVERY.test(uri)) {
+            return { statusCode: 404, statusDescription: 'Not Found' };
+          }
+          // Cookies set for the whole domain by other sites never reach the connector, and the operator
+          // page's cookie never reaches the public server.
+          var operatorPage = uri === '/discord/admin' || uri.startsWith('/discord/admin/');
+          Object.keys(request.cookies).forEach(function (name) {
+            var ours = operatorPage ? name === '__Host-admin' : name === 'ra_state' || name.startsWith('__Host-MCP_');
+            if (!ours) delete request.cookies[name];
+          });
+          return request;
+        }
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Condition: HasDomain
+    Metadata:
+      cfn-lint: { config: { ignore_checks: [W1030] } }  # CertificateArn's empty default is never used here
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: Claude connector for Discord
+        Aliases: [!Ref CustomDomain]
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        ViewerCertificate:
+          AcmCertificateArn: !Ref CertificateArn
+          MinimumProtocolVersion: TLSv1.2_2021
+          SslSupportMethod: sni-only
+        Origins:
+          - Id: server
+            DomainName: !Select [2, !Split ["/", !GetAtt FunctionUrl.FunctionUrl]]
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+              OriginReadTimeout: 60
+          - !If
+            - HasAdminPage
+            - Id: operator-page
+              DomainName: !Select [2, !Split ["/", !GetAtt AdminFunctionUrl.FunctionUrl]]
+              CustomOriginConfig:
+                OriginProtocolPolicy: https-only
+                OriginSSLProtocols: [TLSv1.2]
+                OriginReadTimeout: 60
+            - !Ref AWS::NoValue
+        DefaultCacheBehavior:
+          TargetOriginId: server
+          ViewerProtocolPolicy: https-only
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad  # Managed-CachingDisabled
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
+          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03  # Managed-SecurityHeadersPolicy
+          FunctionAssociations:
+            - { EventType: viewer-request, FunctionARN: !GetAtt EdgeFunction.FunctionARN }
+        CacheBehaviors:
+          - !If
+            - HasAdminPage
+            - PathPattern: /discord/admin*
+              TargetOriginId: operator-page
+              ViewerProtocolPolicy: https-only
+              AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+              ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+              FunctionAssociations:
+                - { EventType: viewer-request, FunctionARN: !GetAtt EdgeFunction.FunctionARN }
+            - !Ref AWS::NoValue
 
   # Once a day the bot leaves servers that weren't approved within 7 days of adding it (cleanup.py).
   # A separate function with no URL, so nobody outside can trigger it.
@@ -287,3 +399,11 @@ Outputs:
   AdminUrl:
     Condition: HasAdminPage
     Value: !GetAtt AdminFunctionUrl.FunctionUrl
+  ConnectorUrl:
+    Condition: HasDomain
+    Description: The URL to add in Claude
+    Value: !Sub "https://${CustomDomain}/discord/mcp"
+  DomainTarget:
+    Condition: HasDomain
+    Description: Point a CNAME record for CustomDomain at this name
+    Value: !GetAtt Distribution.DomainName

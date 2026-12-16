@@ -50,6 +50,8 @@ asked to read it.
   settings decide what happens next. Discord doesn't allow its message content to be used for AI training,
   so on a personal Claude plan please turn off "Help improve Claude".
 - **Amazon Web Services** hosts the service and stores the encrypted sign-in records, in the United States.
+  Requests first pass through Amazon CloudFront, usually at a location near whoever sends them, which may be outside
+  the United States. We keep no copies or access logs there.
   If you're in the EU, the UK or another country with transfer rules, your data goes to the US under AWS's
   data processing terms, which include the European Commission's standard contractual clauses and the UK addendum.
 

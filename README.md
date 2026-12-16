@@ -153,9 +153,23 @@ that address a subscription email: open it and click **Confirm subscription**, o
 The notice holds only the server ID. Each person can make 5 requests a day, and people you've blocked can't
 make any. Without `OperatorEmail`, check `list-requests` yourself.
 
+To use your own host name, such as `connectors.example.com`, deploy in us-east-1:
+
+1. In AWS Certificate Manager (us-east-1), request a public certificate for the host and add the DNS record it
+   shows. Wait until it says **Issued**.
+2. Deploy with `CustomDomain=connectors.example.com CertificateArn=<its ARN>`. `BaseUrl` and `AdminBaseUrl` aren't
+   needed any more: `BASE_URL` is now `https://connectors.example.com/discord`, and the operator page is at
+   `https://connectors.example.com/discord/admin`.
+3. Add a CNAME record for the host that points at the `DomainTarget` output.
+4. Add the new callback URLs to the Discord redirects. Anyone already connected has to connect again with the new URL.
+
+CloudFront then passes on only the connector's own paths and cookies, so cookies from other sites on your domain never
+reach it. It caches nothing and keeps no access logs.
+
 ### 5. Add it to Claude
 
-Follow "Use the hosted version", steps 4 and 5, with `<FunctionUrl>/mcp` as the URL.
+Follow "Use the hosted version", steps 4 and 5, with `<FunctionUrl>/mcp` as the URL, or the `ConnectorUrl` output if
+you set `CustomDomain`.
 
 The DynamoDB table is kept if you delete the stack, so sign-ins and approvals aren't lost by accident. To
 deploy the stack again afterwards, first delete the `discord-mcp-oauth` table or import it into the new stack.
@@ -199,7 +213,7 @@ Calls to servers you haven't approved, or that are age-restricted, count in the 
 | Environment variable | Meaning |
 | - | - |
 | `DISCORD_CLIENT_ID` | Discord application ID |
-| `DISCORD_MCP_BASE_URL` | Public URL of the server, no trailing slash |
+| `DISCORD_MCP_BASE_URL` | Public URL of the server, no trailing slash. May include a path, such as `/discord` |
 | `DISCORD_MCP_ALLOWED_GUILD_IDS` | Optional comma-separated server IDs to serve. When empty, approve servers with `scripts/approve_server.py` |
 | `DISCORD_MCP_TABLE` | DynamoDB table for sign-in records, access requests, approved servers and blocked people |
 | `DISCORD_MCP_REQUESTS_TOPIC_ARN` | Optional SNS topic for access request notices (the deploy sets it) |

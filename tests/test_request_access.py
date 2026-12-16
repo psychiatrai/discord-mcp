@@ -77,12 +77,21 @@ def _session(page: str) -> str:
 ALL_YES = {"not_age_restricted": "yes", "not_for_children": "yes", "no_sensitive": "yes"}
 
 
-async def test_lists_only_managed_servers_and_revokes_token(setup) -> None:
+async def test_lists_only_managed_servers_without_ending_sign_in(setup) -> None:
     client, _, calls, _ = setup
     page = await _sign_in(client)
     assert OWNED in page and MANAGED in page and MEMBER_ONLY not in page
     assert "Owned &lt;b&gt;" in page  # server names are escaped
-    assert "POST /api/v10/oauth2/token/revoke" in calls  # the sign-in is cancelled straight away
+    # Revoking would also end the admin's own sign-in to the connector; the token is just dropped.
+    assert not any("revoke" in c for c in calls)
+
+
+async def test_page_sends_security_headers(setup) -> None:
+    client = setup[0]
+    resp = await client.get(PATH)
+    assert "default-src 'none'" in resp.headers["content-security-policy"]
+    assert resp.headers["referrer-policy"] == "no-referrer"
+    assert resp.headers["x-frame-options"] == "DENY"
 
 
 async def test_request_saved_as_ids_only_and_operator_notified(setup) -> None:
@@ -90,7 +99,9 @@ async def test_request_saved_as_ids_only_and_operator_notified(setup) -> None:
     page = await _sign_in(client)
     resp = await client.post(PATH, data={"session": _session(page), "server_id": MANAGED, **ALL_YES})
     assert resp.status_code == 200 and "pending" in resp.text
-    assert set(table.items[(REQUESTS, MANAGED)]) == {"collection", "key", "added_on", "name"}
+    assert set(table.items[(REQUESTS, MANAGED)]) == {"collection", "key", "added_on", "name", "ttl"}
+    expires = int(table.items[(REQUESTS, MANAGED)]["ttl"]["N"])
+    assert 89 * 86400 < expires - time.time() <= 90 * 86400  # unanswered requests are deleted after 90 days
     assert table.items[(REQUESTS, MANAGED)]["name"] == {"S": "Managed"}  # no user ID stored
     assert notified == [MANAGED]
     assert (COLLECTION, MANAGED) not in table.items  # a request never approves itself
@@ -204,3 +215,26 @@ def test_script_approve_clears_request_and_decline() -> None:
     assert store.list_entries(COLLECTION) == [(OWNED, "Owned server")]  # name carried from the request
     main(["block-user", ADMIN_USER, "--name", "ignored"], store)
     assert "name" not in table.items[("blocked-user", ADMIN_USER)]  # never a name for people
+
+
+async def test_servers_listed_across_pages() -> None:
+    table = FakeTable()
+    first = [{"id": str(100000000000001000 + i), "name": f"S{i}", "owner": False, "permissions": "0"} for i in range(200)]
+    last = [{"id": "100000000000009999", "name": "Late", "owner": True, "permissions": "0"}]
+    base = discord_handler([])
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/users/@me/guilds"):
+            return httpx.Response(200, json=last if "after" in req.url.params else first)
+        return base(req)
+
+    ra = RequestAccess(
+        client_id="123", client_secret="test-secret", base_url="https://mcp.example.test",
+        signing_key="test-signing-key", store=DynamoDBApprovals("t", "us-east-1", client=table),
+        notify=lambda g: None, limiter=MemoryRateLimiter(1),
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    app = Starlette(routes=[Route(PATH, ra.start, methods=["GET"]), Route(CALLBACK, ra.callback, methods=["GET"])])
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://mcp.example.test")
+    page = await _sign_in(client)
+    assert "100000000000009999" in page  # the 201st server is still found

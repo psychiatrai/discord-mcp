@@ -1,6 +1,8 @@
 """Self-service "Request access" page for server admins.
 
-1. The admin signs in with Discord (identify + guilds; the token is used once, then revoked).
+1. The admin signs in with Discord (identify + guilds). The token is used for this one request and
+   then dropped; it's never stored. We don't revoke it, because Discord would then also end the
+   admin's own sign-in to the connector. It expires by itself.
 2. We list only servers where Discord says they're the owner or have Manage Server.
 3. They confirm the server isn't age-restricted or aimed at children and won't use the
    bot in channels with health or other sensitive information.
@@ -46,6 +48,20 @@ STATE_COOKIE = "ra_state"
 SESSION_SECONDS = 15 * 60
 PATH = "/request-access"
 CALLBACK = "/request-access/callback"
+GUILD_PAGE = 200
+MAX_GUILD_PAGES = 5  # Discord caps a person at a few hundred servers
+MAX_MANAGED = 200
+REQUEST_TTL_SECONDS = 90 * 24 * 3600  # unanswered requests are deleted after 90 days
+
+SECURITY_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Frame-Options": "DENY",
+    # No scripts, no outside resources; forms post only here. The callback URL holds a one-time code,
+    # so it is never sent on as a referrer.
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+}
 
 BLOCKED = "This account can't request access."
 
@@ -109,7 +125,7 @@ label{{display:block;margin:.5rem 0}} fieldset{{border:1px solid #cbd2d9;border-
 </style></head><body>{body}
 <p class="note">Unofficial connector, not affiliated with Discord. For a request we store the server's ID and name, and the date. Our logs keep your Discord user ID for 30 days.</p>
 </body></html>"""
-    return HTMLResponse(doc, status_code=status, headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
+    return HTMLResponse(doc, status_code=status, headers=SECURITY_HEADERS)
 
 
 def _error(message: str, status: int = 400) -> HTMLResponse:
@@ -173,23 +189,21 @@ class RequestAccess:
             return _error("That sign-in link expired or didn't come from this page.")
         try:
             token = await self._exchange(code)
-            try:
-                user_id, guilds = await self._me(token)
-            finally:
-                await self._revoke(token)
+            user_id, guilds = await self._me(token)
+            del token  # used once, never stored
         except (httpx.HTTPError, ValueError, KeyError):
             log.info("request-access sign-in failed")
             return _error("Discord sign-in didn't work. Please try again.", 502)
 
         if await self._blocked(user_id):
             return _error(BLOCKED, 403)
-        managed = [g for g in guilds if manages(g) and str(g.get("id", "")).isdigit()][:200]
+        managed = [g for g in guilds if manages(g) and str(g.get("id", "")).isdigit()][:MAX_MANAGED]
         if not managed:
             return _error("You don't own or manage any Discord server, so there's nothing to request.", 403)
+        statuses = await asyncio.gather(*(self._status(str(g["id"])) for g in managed))
         rows = []
-        for g in managed:
+        for g, status in zip(managed, statuses, strict=True):
             gid = str(g["id"])
-            status = await self._status(gid)
             label = f"{html.escape(str(g.get('name') or gid))} <span class='status'>({status})</span>"
             disabled = " disabled" if status != "not requested" else ""
             rows.append(f'<label><input type="radio" name="server_id" value="{gid}" required{disabled}> {label}</label>')
@@ -270,7 +284,10 @@ class RequestAccess:
         return "not requested"
 
     async def _add_request(self, guild_id: str, name: str) -> None:
-        await asyncio.to_thread(self._store.add, REQUESTS, guild_id, datetime.date.today().isoformat(), name)
+        await asyncio.to_thread(
+            self._store.add, REQUESTS, guild_id, datetime.date.today().isoformat(), name,
+            expires_at=int(time.time()) + REQUEST_TTL_SECONDS,
+        )
         self._store.forget(REQUESTS, guild_id)
 
     async def _exchange(self, code: str) -> str:
@@ -285,23 +302,20 @@ class RequestAccess:
     async def _me(self, token: str) -> tuple[str, list[dict[str, Any]]]:
         headers = {"Authorization": f"Bearer {token}"}
         user = await self._http.get(f"{API}/users/@me", headers=headers)
-        guilds = await self._http.get(f"{API}/users/@me/guilds", headers=headers, params={"limit": "200"})
         user.raise_for_status()
-        guilds.raise_for_status()
-        data = guilds.json()
-        if not isinstance(data, list):
-            raise ValueError("unexpected guilds shape")
-        return str(user.json()["id"]), [g for g in data if isinstance(g, dict)]
-
-    async def _revoke(self, token: str) -> None:
-        try:
-            await self._http.post(
-                f"{API}/oauth2/token/revoke",
-                data={"token": token, "token_type_hint": "access_token"},
-                auth=(self._client_id, self._client_secret),
-            )
-        except httpx.HTTPError:
-            log.info("request-access token revoke failed")
+        out: list[dict[str, Any]] = []
+        params = {"limit": str(GUILD_PAGE)}
+        for _ in range(MAX_GUILD_PAGES):
+            resp = await self._http.get(f"{API}/users/@me/guilds", headers=headers, params=params)
+            resp.raise_for_status()
+            page = resp.json()
+            if not isinstance(page, list):
+                raise ValueError("unexpected guilds shape")
+            out += [g for g in page if isinstance(g, dict)]
+            if len(page) < GUILD_PAGE or not out:
+                break
+            params = {"limit": str(GUILD_PAGE), "after": str(out[-1].get("id", ""))}
+        return str(user.json()["id"]), out
 
 
 def sns_notifier(topic_arn: str, region: str) -> Callable[[str], None]:

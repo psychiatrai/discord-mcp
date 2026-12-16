@@ -86,9 +86,14 @@ class DynamoDBApprovals:
 
     # --- operator actions (scripts/approve_server.py) ---
 
-    def add(self, collection: str, id_: str, date: str, name: str | None = None) -> None:
-        """date is when it was added (YYYY-MM-DD). name is only kept for servers."""
+    def add(
+        self, collection: str, id_: str, date: str, name: str | None = None, *, expires_at: int | None = None
+    ) -> None:
+        """date is when it was added (YYYY-MM-DD). name is only kept for servers. expires_at (epoch
+        seconds) lets DynamoDB delete the record, used for unanswered access requests."""
         item: dict[str, Any] = {**self._key(collection, id_), "added_on": {"S": date}}
+        if expires_at is not None:
+            item["ttl"] = {"N": str(expires_at)}
         if name and collection != BLOCKED_USERS:
             item["name"] = {"S": name[:100]}
         self._client.put_item(TableName=self._table, Item=item)

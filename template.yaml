@@ -107,6 +107,18 @@ Resources:
                 - dynamodb:DescribeTable
                 - dynamodb:DescribeTimeToLive
               Resource: !GetAtt OAuthTable.Arn
+            # The server itself can never approve servers or change blocks, even through a bug.
+            # Only the operator's own credentials (scripts/approve_server.py) can.
+            - Effect: Deny
+              Action:
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:BatchWriteItem
+              Resource: !GetAtt OAuthTable.Arn
+              Condition:
+                ForAnyValue:StringEquals:
+                  dynamodb:LeadingKeys: [approved-server, blocked-user]
             - Effect: Allow
               Action: sns:Publish
               Resource: !Ref AccessRequestsTopic

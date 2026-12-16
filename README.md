@@ -1,6 +1,6 @@
-# Discord reader for Claude
+# Claude connector for Discord (unofficial)
 
-An [MCP](https://modelcontextprotocol.io) server that lets Claude read your Discord server's channels
+An unofficial [MCP](https://modelcontextprotocol.io) server that lets Claude read your Discord server's channels
 when you ask it to, and post messages where your server admins allow it. Use it two ways:
 
 - **Hosted:** add our URL to Claude and invite our bot. Nothing to run. *(Coming soon: link and bot invite.)*
@@ -30,7 +30,7 @@ when you ask it to, and post messages where your server admins allow it. Use it 
   The only stored data is sign-in records (encrypted, removed after 30 days of no use; the database
   deletes expired records within a few days) and short-lived counters of how many reads, posts
   and access requests each person made (Discord user ID and a count only), plus the IDs and names of servers that asked for
-  access or were approved, and the IDs of blocked people. Logs hold IDs and counts, never message text or search terms.
+  access (unanswered requests are deleted after 90 days) or were approved, and the IDs of blocked people. Logs hold IDs and counts, never message text or search terms.
 
 What Claude does with the messages it reads is covered by your Claude plan's terms.
 Discord doesn't allow its message content to be used for AI training, so if you're on a personal
@@ -62,7 +62,6 @@ The hosted version is for people aged 18 or over, in servers we have approved.
    it isn't aimed at children, and the bot won't be let into channels with health or other sensitive
    information (see the [terms](docs/TERMS.md)). We approve requests by hand; open the page again to see the
    status. Until we approve it, a server gets nothing, even if the bot was added.
-   If you already use the connector in Claude, this may sign you out there: click **Connect** again.
 2. **Invite the bot** (server admin): open the invite link *(coming soon)*. It asks for no permissions.
 3. **Pick channels** (server admin): in each channel or category Claude may read, open
    **Edit Channel > Permissions**, add the bot, and allow **View Channel** and **Read Message History**.

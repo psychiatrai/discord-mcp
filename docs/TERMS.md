@@ -1,4 +1,4 @@
-# Terms of use: hosted Discord reader for Claude
+# Terms of use: hosted Claude connector for Discord
 
 *Draft. Effective date: [date]. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
 

@@ -57,7 +57,7 @@ Recorder = Callable[[str, str, str | None, str | None], None]
 
 def build(reader: Reader, auth: AuthProvider | None, record: Recorder = usage.record) -> FastMCP:
     mcp = FastMCP(
-        "Discord (unofficial connector by psychiatrai)",
+        "Claude connector for Discord (unofficial, by psychiatrai)",
         instructions=INSTRUCTIONS,
         auth=auth,
         mask_error_details=True,

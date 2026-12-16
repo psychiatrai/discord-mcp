@@ -2,13 +2,15 @@
 
 *Draft. Effective date: [date]. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
 
-1. **What this is.** A free, read-only service that lets Claude read Discord channels you can already see.
+1. **What this is.** A free service that lets Claude read Discord channels you can already see, and post
+   where server admins allow it.
    The source code is public under the MIT licence; these terms cover only our hosted copy.
 2. **Who may use it.** Anyone who may use Discord and Claude. Server admins decide whether the bot is in
    their server and which channels it can see. Don't use it in a server unless an admin added the bot.
 3. **Your responsibilities.** Follow Discord's Terms of Service and Community Guidelines and your Claude
    plan's terms. Don't use the service to collect data about people, build profiles, scrape servers,
-   train AI models, or for anything unlawful. Don't try to read channels you can't see, overload the
+   train AI models, spam, harass, impersonate anyone, or for anything unlawful. You're responsible for what
+   you ask Claude to post, so check each post before you approve it. Don't try to read channels you can't see, overload the
    service or get around its limits.
 4. **Sensitive information.** Discord isn't built for health, financial or other sensitive personal
    information. Don't give the bot access to channels that hold it.

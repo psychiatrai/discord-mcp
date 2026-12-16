@@ -8,6 +8,8 @@ This policy covers only the hosted service at [service URL]. If you run your own
 
 When you ask Claude about your Discord server, Claude calls this service. The service checks that you
 can see the channel in Discord, fetches the messages from Discord and hands them straight to Claude.
+If you ask Claude to post, the service checks that you may send messages there and posts your text as the
+bot, with a line saying it was posted via Claude for you. That post then lives in Discord like any other message.
 
 ## What we collect and keep
 
@@ -15,11 +17,11 @@ can see the channel in Discord, fetches the messages from Discord and hands them
 | - | - | - | - |
 | Your Discord user ID and sign-in tokens | To know it's you and check your Discord permissions | Encrypted in our database (AWS, United States) | Deleted 30 days after last use, or sooner on request |
 | Claude's OAuth client registration | So Claude can sign you in | Same database | Deleted 30 days after last use |
-| Logs: time, tool name, Discord user, server and channel IDs, message counts | Security, abuse prevention and fixing errors | AWS CloudWatch | 30 days |
+| Logs: time, tool name, Discord user, server, channel and posted-message IDs, message counts | Security, abuse prevention and fixing errors | AWS CloudWatch | 30 days |
 
 ## What we don't keep
 
-We don't store message content, attachments, search terms or your list of servers. They pass through
+We don't store message content (including what you post), attachments, search terms or your list of servers. They pass through
 the service's memory for one request and are then discarded. We don't use any of it to train AI models,
 build profiles, advertise or sell anything, and we don't share it with anyone except Claude, which you
 asked to read it.

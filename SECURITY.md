@@ -10,6 +10,8 @@ as Discord's Developer Terms require.
 ## What we treat as security bugs
 
 - Reading a channel, thread or server you can't see in Discord yourself
-- Any way to make the server send, change or delete anything in Discord
+- Posting where you or the bot aren't allowed to send messages, posting without the "Posted via Claude" line,
+  or a post that pings anyone
+- Any way to make the server edit, delete, react, send DMs or change anything else in Discord
 - Message content, search terms or tokens appearing in logs or storage
 - Sign-in flaws: token theft, redirect tricks, consent bypass

@@ -160,3 +160,33 @@ class FakeDiscord:
 
     async def archived_public_threads(self, channel_id: str):
         return []
+
+
+class PostingDiscord(FakeDiscord):
+    """Adds Send Messages for the eng role and the bot in #engineering, and records posts."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        from discord_mcp.permissions import SEND_MESSAGES, SEND_MESSAGES_IN_THREADS
+
+        send = READ | SEND_MESSAGES | SEND_MESSAGES_IN_THREADS
+        self.channels[ENG]["permission_overwrites"] = [
+            ow(GUILD, 0, deny=VIEW_CHANNEL), ow(ROLE_ENG, 0, allow=send), ow(ROLE_BOT, 0, allow=send),
+            ow(BANNED_MEMBER, 1, deny=VIEW_CHANNEL),
+        ]
+        self.forum = "200000000000000007"
+        self.channels[self.forum] = {"id": self.forum, "type": 15, "guild_id": GUILD, "name": "ideas",
+                                     "permission_overwrites": [ow(ROLE_ENG, 0, allow=send), ow(ROLE_BOT, 0, allow=send)]}
+        self.sent: list[dict[str, Any]] = []
+
+    def _bot_can_send(self, channel_id: str) -> bool:
+        ch = self.channels[channel_id]
+        if ch.get("type") in (11, 12):
+            ch = self.channels[ch["parent_id"]]
+        return ch["id"] in (ENG, self.forum)  # admin granted Send Messages only here
+
+    async def send_message(self, channel_id: str, content: str, reply_to: str | None = None) -> dict[str, Any]:
+        if channel_id not in self.channels or not self._bot_sees(channel_id) or not self._bot_can_send(channel_id):
+            raise NotFound("x")
+        self.sent.append({"channel_id": channel_id, "content": content, "reply_to": reply_to})
+        return {"id": "510000000000000001"}

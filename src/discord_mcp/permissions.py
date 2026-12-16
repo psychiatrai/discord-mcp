@@ -15,7 +15,12 @@ VIEW_CHANNEL = 1 << 10
 READ_MESSAGE_HISTORY = 1 << 16
 ALL = (1 << 64) - 1
 
+SEND_MESSAGES = 1 << 11
+SEND_MESSAGES_IN_THREADS = 1 << 38
+
 READ = VIEW_CHANNEL | READ_MESSAGE_HISTORY
+POST = VIEW_CHANNEL | SEND_MESSAGES
+POST_IN_THREAD = VIEW_CHANNEL | SEND_MESSAGES_IN_THREADS
 
 
 def _int(value: Any) -> int:
@@ -69,5 +74,9 @@ def channel_permissions(
     return perms
 
 
+def has(perms: int, needed: int) -> bool:
+    return perms & needed == needed
+
+
 def can_read(perms: int) -> bool:
-    return perms & READ == READ
+    return has(perms, READ)

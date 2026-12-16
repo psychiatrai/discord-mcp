@@ -1,4 +1,4 @@
-"""Minimal read-only Discord REST client. Only GET requests exist here.
+"""Minimal Discord REST client: GET requests, plus one POST to send a message.
 
 Nothing is cached between requests except the bot's own user ID.
 """
@@ -39,15 +39,21 @@ class DiscordClient:
         self._bot_auth = f"Bot {bot_token}"
         self._bot_user_id: str | None = None
 
-    async def _get(
-        self, path: str, params: dict[str, str] | None = None, *, user_token: str | None = None
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        params: dict[str, str] | None = None,
+        *,
+        user_token: str | None = None,
+        json: dict[str, Any] | None = None,
     ) -> Any:
         headers = {
             "Authorization": f"Bearer {user_token}" if user_token else self._bot_auth,
-            "User-Agent": "DiscordBot (https://github.com/psychiatrai/discord-mcp, 0.2)",
+            "User-Agent": "DiscordBot (https://github.com/psychiatrai/discord-mcp, 0.3)",
         }
         for _ in range(3):
-            resp = await self._http.get(f"{API}{path}", headers=headers, params=params)
+            resp = await self._http.request(method, f"{API}{path}", headers=headers, params=params, json=json)
             if resp.status_code == 429:
                 retry = float(resp.json().get("retry_after", 1))
                 await asyncio.sleep(min(retry, 5))
@@ -58,6 +64,11 @@ class DiscordClient:
                 raise DiscordError(f"discord returned {resp.status_code}")
             return resp.json()
         raise DiscordError("rate limited")
+
+    async def _get(
+        self, path: str, params: dict[str, str] | None = None, *, user_token: str | None = None
+    ) -> Any:
+        return await self._request("GET", path, params, user_token=user_token)
 
     # --- as the signed-in person (their OAuth token, "guilds" scope) ---
 
@@ -102,3 +113,10 @@ class DiscordClient:
     async def archived_public_threads(self, channel_id: str) -> list[dict[str, Any]]:
         data = _obj(await self._get(f"/channels/{channel_id}/threads/archived/public", {"limit": "50"}))
         return _list(data.get("threads", []))
+
+    async def send_message(self, channel_id: str, content: str, reply_to: str | None = None) -> dict[str, Any]:
+        """Post as the bot. Mentions never ping anyone; @everyone, @here and roles are inert."""
+        body: dict[str, Any] = {"content": content, "allowed_mentions": {"parse": [], "replied_user": False}}
+        if reply_to:
+            body["message_reference"] = {"message_id": reply_to, "fail_if_not_exists": True}
+        return _obj(await self._request("POST", f"/channels/{channel_id}/messages", json=body))

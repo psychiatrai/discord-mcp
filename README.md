@@ -1,18 +1,24 @@
 # Discord reader for Claude
 
-A read-only [MCP](https://modelcontextprotocol.io) server that lets Claude read your Discord server's
-channels when you ask it to. Use it two ways:
+An [MCP](https://modelcontextprotocol.io) server that lets Claude read your Discord server's channels
+when you ask it to, and post messages where your server admins allow it. Use it two ways:
 
 - **Hosted:** add our URL to Claude and invite our bot. Nothing to run. *(Coming soon: link and bot invite.)*
 - **Self-hosted:** run your own copy on AWS with your own bot. Same code, about 20 minutes to set up.
 
 ## How it keeps your server safe
 
-- **Read only.** It can list servers, channels and threads, read messages and search recent history.
-  There's no code that sends, edits, deletes, reacts or changes anything.
-- **You only see what you can already see.** You sign in with Discord. For every request, the server
+- **Reads by default, posts only where allowed.** It can list servers, channels and threads, read
+  messages and search recent history. It can post or reply only in channels where an admin has
+  given the bot **Send Messages**. There's no code that edits, deletes, reacts, sends DMs or changes settings.
+- **Posting is clearly labelled and can't ping.** Posts come from the bot and end with
+  "Posted via Claude for @you". @everyone, @here, role and user mentions never notify anyone.
+  Each person can post at most 10 times a minute. Claude asks you before each post, because the tool is
+  marked as making changes. Keep that approval on: a message Claude reads could try to trick it into posting.
+- **You only see (and post) what you already could.** You sign in with Discord. For every request, the server
   works out your permissions from your roles and the channel's settings in Discord, at that moment.
-  A channel is readable only if both you and the bot can see it and read its history.
+  A channel is readable only if both you and the bot can see it and read its history, and you can post
+  only where both you and the bot may send messages.
   Private threads and DMs are never readable.
 - **Server admins stay in control.** The bot sees only the channels an admin grants it.
   Kick the bot and access stops at once.
@@ -34,12 +40,15 @@ Claude plan, turn off "Help improve Claude" in Claude's privacy settings.
 | `read_messages` | Up to 100 messages, oldest first, with paging |
 | `get_message` | One message, for example the one a reply points to |
 | `search_recent` | Text search over up to 1,000 recent messages (Discord gives bots no search API) |
+| `post_message` | Post in a channel or public thread, or reply to a message (asks you first) |
 
 ## Use the hosted version
 
 1. **Invite the bot** (server admin): open the invite link *(coming soon)*. It asks for no permissions.
 2. **Pick channels** (server admin): in each channel or category Claude may read, open
    **Edit Channel > Permissions**, add the bot, and allow **View Channel** and **Read Message History**.
+   To let people post there through Claude, also allow **Send Messages** (and **Send Messages in Threads**).
+   Leave those off to keep a channel read-only.
 3. **Add the connector** in Claude:
    - Team or Enterprise: an Owner goes to **Organization settings > Connectors > Add > Custom > Web**,
      enters the server URL, and chooses **Use Claude's published identity**.

@@ -1,11 +1,14 @@
 """Read-only access to Discord, checked on the server for every call.
 
-A person can read a channel only when all of these hold:
+A person can read (or post in) a channel only when all of these hold:
 - the channel is in a server (no DMs, no group DMs),
 - the server is allowed by this deployment (ALLOWED_GUILD_IDS, when set),
 - the bot can see it and read its history (Discord enforces this on every bot request),
-- the person is a member of that server and can see the channel and read its history,
-  computed from Discord's own roles and permission overwrites at the time of the call.
+- the person is a member of that server and can see the channel and read its history
+  (or send messages there, for posting), computed from Discord's own roles and
+  permission overwrites at the time of the call.
+Posting also needs the bot to have Send Messages there, which Discord enforces; server
+admins opt in per channel by granting it.
 Private threads are never readable. Nothing is cached or stored.
 """
 
@@ -13,18 +16,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections import defaultdict, deque
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
 from discord_mcp.discord_api import DiscordClient, DiscordError, NotFound
-from discord_mcp.permissions import can_read, channel_permissions
+from discord_mcp.permissions import POST, POST_IN_THREAD, READ, can_read, channel_permissions, has
 
 log = logging.getLogger("discord_mcp")
 
 PUBLIC_THREAD_TYPES = {10, 11}  # announcement and public threads
 PRIVATE_THREAD = 12
 READABLE_TYPES = {0, 5, 15}  # text, announcement, forum
+MAX_POST_CHARS = 2000
 
 
 @dataclass(frozen=True)
@@ -56,6 +62,7 @@ class Reader:
         max_scan: int = 1000,
         max_chars: int = 4000,
         max_servers: int = 100,
+        posts_per_minute: int = 10,
     ) -> None:
         self._client = client
         self._allowed_guilds = frozenset(allowed_guild_ids)
@@ -63,6 +70,9 @@ class Reader:
         self._max_scan = max_scan
         self._max_chars = max_chars
         self._max_servers = max_servers
+        self._posts_per_minute = posts_per_minute
+        # Timestamps only, per user ID, held in memory for 60 seconds. No content.
+        self._recent_posts: defaultdict[str, deque[float]] = defaultdict(deque)
 
     def _guild_allowed(self, guild_id: str | None) -> bool:
         if not guild_id:
@@ -96,8 +106,8 @@ class Reader:
             overwrites=channel.get("permission_overwrites") or [],
         )
 
-    async def _check(self, channel_id: str, caller: Caller) -> dict[str, Any]:
-        """Return the channel if the caller may read it; otherwise raise AccessDenied."""
+    async def _check(self, channel_id: str, caller: Caller, *, post: bool = False) -> dict[str, Any]:
+        """Return the channel if the caller may read it (or post in it); otherwise raise AccessDenied."""
         channel_id = snowflake(channel_id)
         try:
             channel = await self._client.channel(channel_id)
@@ -123,8 +133,13 @@ class Reader:
 
         if base.get("guild_id") != guild_id:
             raise AccessDenied()
+        if post and ctype == 15:
+            raise AccessDenied()  # forums take posts as new threads, which we don't create
+        needed = READ
+        if post:
+            needed = POST_IN_THREAD if ctype in PUBLIC_THREAD_TYPES else POST
         guild, member, _ = await self._guild_context(guild_id, caller.user_id)
-        if not can_read(self._perms(guild, member, caller.user_id, base)):
+        if not has(self._perms(guild, member, caller.user_id, base), needed):
             log.info("denied user=%s channel=%s reason=permissions", caller.user_id, channel_id)
             raise AccessDenied()
         return channel
@@ -267,3 +282,32 @@ class Reader:
             raise AccessDenied() from None
         log.info("search_recent user=%s channel=%s scanned=%d hits=%d", caller.user_id, channel_id, seen, len(found))
         return [self._format(m) for m in found]
+
+    def _rate_limit(self, user_id: str) -> None:
+        now = time.monotonic()
+        recent = self._recent_posts[user_id]
+        while recent and now - recent[0] > 60:
+            recent.popleft()
+        if len(recent) >= self._posts_per_minute:
+            raise ValueError("Too many posts in a minute. Please wait a moment.")
+        recent.append(now)
+
+    async def post_message(
+        self, channel_id: str, text: str, caller: Caller, reply_to: str | None = None
+    ) -> dict[str, Any]:
+        """Post as the bot, attributed to the caller. Mentions never ping."""
+        reply_to = snowflake(reply_to) if reply_to else None
+        body = text.strip()
+        if not body:
+            raise ValueError("Message is empty.")
+        self._rate_limit(caller.user_id)
+        await self._check(channel_id, caller, post=True)
+        content = f"{body}\n-# Posted via Claude for <@{caller.user_id}>"
+        if len(content) > MAX_POST_CHARS:
+            raise ValueError(f"Message is too long (Discord allows {MAX_POST_CHARS} characters including the attribution).")
+        try:
+            sent = await self._client.send_message(channel_id, content, reply_to)
+        except DiscordError:
+            raise AccessDenied() from None
+        log.info("post_message user=%s channel=%s message=%s", caller.user_id, channel_id, sent.get("id"))
+        return {"id": sent.get("id"), "channel_id": channel_id}

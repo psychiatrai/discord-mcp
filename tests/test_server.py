@@ -14,7 +14,7 @@ from discord_mcp import config, server
 from discord_mcp.reader import Reader
 from tests.fakes import CLINICAL, ENG, MEMBER, FakeDiscord
 
-TOOLS = {"list_servers", "list_channels", "list_threads", "read_messages", "get_message", "search_recent"}
+READ_TOOLS = {"list_servers", "list_channels", "list_threads", "read_messages", "get_message", "search_recent"}
 
 
 @pytest.fixture
@@ -29,13 +29,15 @@ def signed_in(monkeypatch: pytest.MonkeyPatch, token: object) -> None:
 member_token = SimpleNamespace(token="token-member", claims={"sub": MEMBER})
 
 
-async def test_tools_are_all_read_only(mcp) -> None:
+async def test_tool_annotations(mcp) -> None:
     async with Client(mcp) as c:
-        tools = await c.list_tools()
-    assert {t.name for t in tools} == TOOLS
-    for t in tools:
-        assert t.annotations and t.annotations.read_only_hint is True
-        assert t.annotations.destructive_hint is False
+        tools = {t.name: t for t in await c.list_tools()}
+    assert set(tools) == READ_TOOLS | {"post_message"}
+    for name in READ_TOOLS:
+        a = tools[name].annotations
+        assert a and a.read_only_hint is True and a.destructive_hint is False
+    post = tools["post_message"].annotations
+    assert post and post.read_only_hint is False  # so Claude asks before posting
 
 
 async def test_signed_in_member_can_read(mcp, monkeypatch) -> None:

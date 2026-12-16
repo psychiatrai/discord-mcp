@@ -1,0 +1,74 @@
+"""The note saying who runs the connector, on every page and in the server's description."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+from fastmcp import Client
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.responses import HTMLResponse, JSONResponse, StreamingResponse
+from starlette.routing import Route
+
+from discord_mcp import config, server
+from discord_mcp.about import AboutNote
+from tests.test_server import FAKE_SECRETS
+
+HOSTED = "https://connectors.psychiatr.ai/discord"
+
+
+def test_only_our_own_host_says_psychiatrai_runs_it() -> None:
+    assert config.about(HOSTED) == config.about(f"{HOSTED}/admin") == config.HOSTED_ABOUT
+    assert "not part of the psychiatrai mental-health platform" in config.HOSTED_ABOUT
+    for url in ("https://example.test/discord", "https://connectors.psychiatr.ai.example.test", ""):
+        assert config.about(url) == config.SELF_HOSTED_ABOUT and "psychiatrai" not in config.about(url)
+
+
+async def test_note_goes_on_html_only_and_keeps_the_length_right() -> None:
+    async def page(request: object) -> HTMLResponse:
+        return HTMLResponse("<html><body>hi</body></html>", status_code=403, headers={"x-kept": "1"})
+
+    async def streamed(request: object) -> StreamingResponse:
+        return StreamingResponse(iter(["<html><body>a", "b</bo", "dy></html>"]), media_type="text/html")
+
+    async def data(request: object) -> JSONResponse:
+        return JSONResponse({"text": "</body>"})
+
+    app = Starlette(
+        routes=[Route("/page", page), Route("/streamed", streamed), Route("/data", data)],
+        middleware=[Middleware(AboutNote, text="Run by <us>")],
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.test") as c:
+        r = await c.get("/page")
+        assert r.status_code == 403 and r.headers["x-kept"] == "1"
+        assert "hi<footer" in r.text and "Run by &lt;us&gt;</footer></body></html>" in r.text
+        assert int(r.headers["content-length"]) == len(r.content)
+        assert "ab<footer" in (await c.get("/streamed")).text
+        assert (await c.get("/data")).json() == {"text": "</body>"}
+
+
+async def test_every_public_page_and_the_description_carry_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DISCORD_MCP_SECRETS_JSON", FAKE_SECRETS)
+    monkeypatch.setattr(config, "DISCORD_CLIENT_ID", "800000000000000001")
+    monkeypatch.setattr(config, "BASE_URL", HOSTED)
+    monkeypatch.setattr(config, "ALLOWED_GUILD_IDS", frozenset())
+    app = server.create_app()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://connectors.psychiatr.ai"
+    ) as c:
+        for path in (
+            "/discord/request-access",
+            "/discord/request-access/callback",
+            "/discord/consent",  # FastMCP's own pages; without a sign-in to look up, so the database isn't called
+            "/discord/auth/callback",
+        ):
+            r = await c.get(path, headers={"accept": "text/html"})
+            assert r.headers["content-type"].startswith("text/html"), path
+            assert config.HOSTED_ABOUT in r.text, path
+
+
+async def test_server_description_and_instructions_carry_it() -> None:
+    mcp = server.build(None, auth=None, about=config.HOSTED_ABOUT)  # type: ignore[arg-type]
+    async with Client(mcp) as c:
+        assert c.server_info and c.server_info.description == config.HOSTED_ABOUT
+        assert c.instructions and config.HOSTED_ABOUT in c.instructions

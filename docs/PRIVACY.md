@@ -2,7 +2,11 @@
 
 *Draft. Effective date: [date]. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
 
-This policy covers only the hosted service at [service URL]. If you run your own copy, you're the operator.
+An independent, open-source developer tool run by psychiatrai. It is not part of the psychiatrai mental-health
+platform or any clinic on it, handles no health or patient data, and shares no systems or data with them.
+Not affiliated with Discord or Anthropic.
+
+This policy covers only the hosted service at https://connectors.psychiatr.ai/discord. If you run your own copy, you're the operator.
 
 ## What the service does
 

@@ -115,7 +115,7 @@ class Signer:
 
 
 NOTE = (
-    "Unofficial connector, not affiliated with Discord. For a request we store the server's ID and name, and the date. "
+    "For a request we store the server's ID and name, and the date. "
     "Our logs keep your Discord user ID for 30 days."
 )
 

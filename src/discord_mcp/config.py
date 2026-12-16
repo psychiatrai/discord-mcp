@@ -27,6 +27,20 @@ DISCORD_CLIENT_ID: str = os.environ.get("DISCORD_CLIENT_ID", "")
 # https://connectors.example.com/discord; everything is then served under that path.
 BASE_URL: str = os.environ.get("DISCORD_MCP_BASE_URL", "")
 
+# Shown on every page and in the server's description (about.py). Only our own hosted copy says who runs it.
+HOSTED_HOST = "connectors.psychiatr.ai"
+HOSTED_ABOUT = (
+    "An independent, open-source developer tool run by psychiatrai. It is not part of the psychiatrai "
+    "mental-health platform or any clinic on it, handles no health or patient data, and shares no systems "
+    "or data with them. Not affiliated with Discord or Anthropic."
+)
+SELF_HOSTED_ABOUT = "An independent, open-source developer tool. Not affiliated with Discord or Anthropic."
+
+
+def about(public_url: str) -> str:
+    return HOSTED_ABOUT if urlsplit(public_url).hostname == HOSTED_HOST else SELF_HOSTED_ABOUT
+
+
 # Optional, for self-hosting: the Discord servers this copy serves. When empty, servers must be
 # approved one by one in the DynamoDB table (scripts/approve_server.py). Unapproved servers get nothing.
 ALLOWED_GUILD_IDS: frozenset[str] = _ids(os.environ.get("DISCORD_MCP_ALLOWED_GUILD_IDS", ""))

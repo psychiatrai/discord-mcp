@@ -249,4 +249,5 @@ async def test_page_works_under_a_path_on_a_shared_host(monkeypatch: pytest.Monk
         assert done.status_code == 200 and (COLLECTION, WAITING) in site.saved()
         refused = await c.get("/discord/admin/callback")
         assert refused.status_code == 400 and 'href="/discord/admin"' in refused.text
+        assert all("An independent, open-source developer tool" in r.text for r in (start, page, done, refused))
         assert (await c.get("/")).status_code == 404 and (await c.get("/callback")).status_code == 404

@@ -2,6 +2,10 @@
 
 *Draft. Effective date: [date]. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
 
+An independent, open-source developer tool run by psychiatrai. It is not part of the psychiatrai mental-health
+platform or any clinic on it, handles no health or patient data, and shares no systems or data with them.
+Not affiliated with Discord or Anthropic.
+
 1. **What this is.** A free service that lets Claude read Discord channels you can already see, and post
    where server admins allow it.
    The source code is public under the MIT licence; these terms cover only our hosted copy.

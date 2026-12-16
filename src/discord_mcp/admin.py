@@ -27,12 +27,14 @@ from urllib.parse import urlencode
 
 import httpx
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 from starlette.routing import Route
 
+from discord_mcp.about import AboutNote
 from discord_mcp.approvals import COLLECTION, REQUESTS, DynamoDBApprovals
-from discord_mcp.config import url_path
+from discord_mcp.config import SELF_HOSTED_ABOUT, url_path
 from discord_mcp.request_access import API, AUTHORIZE, SESSION_SECONDS, Signer, _page, _same
 
 log = logging.getLogger("discord_mcp")
@@ -41,7 +43,7 @@ PATH = "/"
 CALLBACK = "/callback"
 COOKIE = "__Host-admin"  # the prefix makes browsers insist on HTTPS and this exact host
 TITLE = "Server approvals"
-NOTE = "Only for the people who run this connector. Unofficial, not affiliated with Discord."
+NOTE = "Only for the people who run this connector."
 
 
 class Admin:
@@ -203,8 +205,9 @@ class Admin:
         return str(user.json()["id"])
 
 
-def build(admin: Admin) -> Starlette:
+def build(admin: Admin, about: str = SELF_HOSTED_ABOUT) -> Starlette:
     return Starlette(
+        middleware=[Middleware(AboutNote, text=about)],
         routes=[
             Route(admin.path, admin.safe(admin.start), methods=["GET"]),
             Route(admin.callback_path, admin.safe(admin.callback), methods=["GET"]),
@@ -231,5 +234,6 @@ def create_app() -> Starlette:
             signing_key=secret.jwt_signing_key,
             operators=config.OPERATOR_USER_IDS,
             store=DynamoDBApprovals(config.DYNAMODB_TABLE, config.AWS_REGION),
-        )
+        ),
+        about=config.about(config.ADMIN_BASE_URL),
     )

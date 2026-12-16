@@ -22,9 +22,11 @@ from fastmcp.server.http import StarletteWithLifespan
 from mcp.types import ToolAnnotations
 from pydantic import Field
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.routing import Mount
 
-from discord_mcp import usage
+from discord_mcp import config, usage
+from discord_mcp.about import AboutNote
 from discord_mcp.config import url_path
 from discord_mcp.discord_api import DiscordError
 from discord_mcp.reader import AccessDenied, Caller, Reader, current_server
@@ -62,13 +64,19 @@ def current_caller() -> Caller:
 Recorder = Callable[[str, str, str | None, str | None], None]
 
 
-def build(reader: Reader, auth: AuthProvider | None, record: Recorder = usage.record) -> FastMCP:
+def build(
+    reader: Reader,
+    auth: AuthProvider | None,
+    record: Recorder = usage.record,
+    about: str = config.SELF_HOSTED_ABOUT,
+) -> FastMCP:
     # Our tools never change while running, so don't offer a live "tools changed" stream. Claude would hold
     # it open, and on Lambda each one fills a slot until the 60-second timeout. Read when FastMCP is created.
     fastmcp.settings.enable_subscriptions_listen = False
     mcp = FastMCP(
         "Claude connector for Discord (unofficial, by psychiatrai)",
-        instructions=INSTRUCTIONS,
+        instructions=f"{INSTRUCTIONS}\n\nAbout this connector: {about}",
+        description=about,
         auth=auth,
         mask_error_details=True,
     )
@@ -184,7 +192,7 @@ def create_app() -> Any:
     from key_value.aio.stores.dynamodb import DynamoDBStore
     from key_value.aio.wrappers.encryption import FernetEncryptionWrapper
 
-    from discord_mcp import app_secrets, config
+    from discord_mcp import app_secrets
     from discord_mcp.discord_api import DiscordClient
 
     logging.basicConfig(level=logging.INFO)
@@ -240,7 +248,8 @@ def create_app() -> Any:
             config.DYNAMODB_TABLE, config.AWS_REGION, config.READS_PER_MINUTE, collection="read-rate"
         ),
     )
-    mcp = build(reader, auth)
+    about = config.about(config.BASE_URL)
+    mcp = build(reader, auth, about=about)
     if isinstance(approvals, DynamoDBApprovals):  # hosted: admins request access on a web page
         from discord_mcp import request_access
 
@@ -261,4 +270,7 @@ def create_app() -> Any:
                 ),
             ),
         )
-    return mount(mcp.http_app(path="/mcp", stateless_http=True, json_response=True), auth, config.BASE_URL)
+    app = mcp.http_app(
+        path="/mcp", stateless_http=True, json_response=True, middleware=[Middleware(AboutNote, text=about)]
+    )
+    return mount(app, auth, config.BASE_URL)

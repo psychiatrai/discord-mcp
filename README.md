@@ -1,5 +1,9 @@
 # Claude connector for Discord (unofficial)
 
+An independent, open-source developer tool run by psychiatrai. It is not part of the psychiatrai mental-health
+platform or any clinic on it, handles no health or patient data, and shares no systems or data with them.
+Not affiliated with Discord or Anthropic.
+
 An unofficial [MCP](https://modelcontextprotocol.io) server that lets Claude read your Discord server's channels
 when you ask it to, and post messages where your server admins allow it. Use it two ways:
 
@@ -223,4 +227,3 @@ Tests use made-up IDs and a fake Discord. They never call Discord or AWS.
 MIT. See [LICENSE](LICENSE). Security reports: see [SECURITY.md](SECURITY.md).
 Hosted service: [privacy policy](docs/PRIVACY.md) and [terms](docs/TERMS.md).
 Anyone can [report a problem or misuse](docs/TERMS.md#report-a-problem-or-misuse) of the hosted service.
-Not affiliated with Discord Inc. or Anthropic.

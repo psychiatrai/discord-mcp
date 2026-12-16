@@ -28,8 +28,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from discord_mcp.approvals import Approvals
-from discord_mcp.discord_api import DiscordClient, DiscordError, PostUnconfirmed
-from discord_mcp.permissions import POST, POST_IN_THREAD, READ, can_read, channel_permissions, has
+from discord_mcp.discord_api import DiscordClient, NotFound, PostUnconfirmed, Rejected
+from discord_mcp.permissions import (
+    EMBED_LINKS, POST, POST_IN_THREAD, READ, READ_MESSAGE_HISTORY, can_read, channel_permissions, has,
+)
 from discord_mcp.rate_limit import MemoryRateLimiter, RateLimited, RateLimiter
 
 log = logging.getLogger("discord_mcp")
@@ -150,7 +152,7 @@ class Reader:
                 self._client.guild(guild_id),
                 self._client.member(guild_id, user_id),
             )
-        except DiscordError:
+        except (NotFound, Rejected):
             raise AccessDenied() from None
         if guild.get("nsfw_level") in ADULT_SERVER_LEVELS:
             raise AccessDenied()
@@ -169,12 +171,19 @@ class Reader:
             overwrites=channel.get("permission_overwrites") or [],
         )
 
-    async def _check(self, channel_id: str, caller: Caller, *, post: bool = False) -> dict[str, Any]:
-        """Return the channel if the caller may read it (or post in it); otherwise raise AccessDenied."""
+    async def _check(self, channel_id: str, caller: Caller) -> dict[str, Any]:
+        """Return the channel if the caller may read it; otherwise raise AccessDenied."""
+        channel, _ = await self._access(channel_id, caller)
+        return channel
+
+    async def _access(
+        self, channel_id: str, caller: Caller, *, post: bool = False, reply: bool = False
+    ) -> tuple[dict[str, Any], int]:
+        """The channel and the caller's permissions there, if they may read it (or post in it)."""
         channel_id = snowflake(channel_id)
         try:
             channel = await self._client.channel(channel_id)
-        except DiscordError:
+        except (NotFound, Rejected):
             raise AccessDenied() from None
         guild_id = channel.get("guild_id")
         if not isinstance(guild_id, str):
@@ -187,7 +196,7 @@ class Reader:
                 raise AccessDenied()
             try:
                 base = await self._client.channel(parent_id)
-            except DiscordError:
+            except (NotFound, Rejected):
                 raise AccessDenied() from None
         elif ctype in READABLE_TYPES:
             base = channel
@@ -206,15 +215,18 @@ class Reader:
         needed = READ
         if post:
             needed = POST_IN_THREAD if ctype in PUBLIC_THREAD_TYPES else POST
+            if reply:
+                needed |= READ_MESSAGE_HISTORY  # Discord asks this of anyone who replies
         guild, member = await self._guild_context(guild_id, caller.user_id)
         if post and (_timed_out(member) or member.get("pending")):
             # Discord blocks timed-out members, and members who haven't passed membership screening.
             log.info("denied user=%s channel=%s reason=member_state", caller.user_id, channel_id)
             raise AccessDenied()
-        if not has(self._perms(guild, member, caller.user_id, base), needed):
+        perms = self._perms(guild, member, caller.user_id, base)
+        if not has(perms, needed):
             log.info("denied user=%s channel=%s reason=permissions", caller.user_id, channel_id)
             raise AccessDenied()
-        return channel
+        return channel, perms
 
     def _format(self, msg: dict[str, Any]) -> dict[str, Any]:
         author = msg.get("author") or {}
@@ -264,7 +276,7 @@ class Reader:
             mine, bot_guilds = await asyncio.gather(
                 self._client.user_guilds(caller.user_token), self._client.bot_guild_ids()
             )
-        except DiscordError:
+        except (NotFound, Rejected):
             raise AccessDenied() from None
         candidates = [g for g in mine if str(g.get("id")) in bot_guilds][: self._max_servers]
         approved = await asyncio.gather(*(self._guild_allowed(str(g["id"])) for g in candidates))
@@ -278,7 +290,7 @@ class Reader:
             bot_id = await self._client.bot_user_id()
             bot_member = await self._client.member(guild_id, bot_id)
             channels = await self._client.guild_channels(guild_id)
-        except DiscordError:
+        except (NotFound, Rejected):
             raise AccessDenied() from None
         out = []
         for ch in channels:
@@ -304,7 +316,7 @@ class Reader:
             ]
             if include_archived:
                 threads += await self._client.archived_public_threads(channel["id"])
-        except DiscordError:
+        except (NotFound, Rejected):
             raise AccessDenied() from None
         return [
             {
@@ -330,7 +342,7 @@ class Reader:
         limit = max(1, min(limit, self._max_messages))
         try:
             msgs = await self._client.messages(channel_id, limit, before=before, after=after)
-        except DiscordError:
+        except (NotFound, Rejected):
             raise AccessDenied() from None
         items, more = self._capped(msgs)  # Discord returns newest first; keep the newest when capping
         items.reverse()  # oldest first
@@ -343,7 +355,7 @@ class Reader:
         await self._check(channel_id, caller)
         try:
             msg = await self._client.message(channel_id, message_id)
-        except DiscordError:
+        except (NotFound, Rejected):
             raise AccessDenied() from None
         return self._format(msg)
 
@@ -366,7 +378,7 @@ class Reader:
                 seen += len(batch)
                 found += [m for m in batch if needle in str(m.get("content") or "").lower()]
                 before = str(batch[-1]["id"])
-        except DiscordError:
+        except (NotFound, Rejected):
             raise AccessDenied() from None
         items, more = self._capped(found)
         log.info("search_recent user=%s channel=%s scanned=%d hits=%d", caller.user_id, channel_id, seen, len(found))
@@ -385,18 +397,21 @@ class Reader:
             await self._rate_limiter.hit(caller.user_id)
         except RateLimited:
             raise ValueError("Too many posts in a minute. Please wait a moment.") from None
-        await self._check(channel_id, caller, post=True)
+        _, perms = await self._access(channel_id, caller, post=True, reply=reply_to is not None)
         content = f"{body}\n{ATTRIBUTION} <@{caller.user_id}>"
         if len(content) > MAX_POST_CHARS:
             raise ValueError(f"Message is too long (Discord allows {MAX_POST_CHARS} characters including the attribution).")
         try:
-            sent = await self._client.send_message(channel_id, content, reply_to)
+            # The bot may be allowed link previews when the person isn't.
+            sent = await self._client.send_message(
+                channel_id, content, reply_to, suppress_embeds=not has(perms, EMBED_LINKS)
+            )
         except PostUnconfirmed:
             log.warning("post_message unconfirmed user=%s channel=%s", caller.user_id, channel_id)
             raise ValueError(
                 "Discord didn't confirm this post. It may have gone through: check the channel before trying again."
             ) from None
-        except DiscordError:
+        except (NotFound, Rejected):
             raise AccessDenied() from None
         log.info("post_message user=%s channel=%s message=%s", caller.user_id, channel_id, sent.get("id"))
         return {"id": sent.get("id"), "channel_id": channel_id}

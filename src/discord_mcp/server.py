@@ -12,6 +12,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, TypeVar
 
+import httpx
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AuthProvider
@@ -20,6 +21,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from discord_mcp import usage
+from discord_mcp.discord_api import DiscordError
 from discord_mcp.reader import AccessDenied, Caller, Reader, current_server
 
 log = logging.getLogger("discord_mcp")
@@ -79,6 +81,9 @@ def build(reader: Reader, auth: AuthProvider | None, record: Recorder = usage.re
         except ValueError as exc:
             outcome = "rejected"
             raise ToolError(str(exc)) from None
+        except (DiscordError, httpx.HTTPError) as exc:  # outage, rate limit or timeout: nothing was read or posted
+            log.warning("discord unavailable tool=%s error=%s", tool, type(exc).__name__)
+            raise ToolError("Discord isn't answering right now. Please try again in a minute.") from None
         finally:
             try:
                 record(tool, outcome, caller.user_id, current_server.get())

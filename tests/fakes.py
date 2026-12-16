@@ -197,8 +197,10 @@ class PostingDiscord(FakeDiscord):
             ch = self.channels[ch["parent_id"]]
         return ch["id"] in (ENG, self.forum)  # admin granted Send Messages only here
 
-    async def send_message(self, channel_id: str, content: str, reply_to: str | None = None) -> dict[str, Any]:
+    async def send_message(
+        self, channel_id: str, content: str, reply_to: str | None = None, *, suppress_embeds: bool = False
+    ) -> dict[str, Any]:
         if channel_id not in self.channels or not self._bot_sees(channel_id) or not self._bot_can_send(channel_id):
             raise NotFound("x")
-        self.sent.append({"channel_id": channel_id, "content": content, "reply_to": reply_to})
+        self.sent.append({"channel_id": channel_id, "content": content, "reply_to": reply_to, "suppress_embeds": suppress_embeds})
         return {"id": "510000000000000001"}

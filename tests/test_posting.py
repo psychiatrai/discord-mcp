@@ -8,7 +8,7 @@ from discord_mcp.rate_limit import MemoryRateLimiter
 from discord_mcp.reader import AccessDenied, Caller, Reader
 from tests.fakes import (
     BANNED_MEMBER, CLINICAL, DM, ENG, GENERAL, GUEST, MEMBER, OTHER_CH, OUTSIDER, OWNER, PRIVATE_THREAD,
-    THREAD_ENG, PostingDiscord, approved,
+    THREAD_ENG, PostingDiscord, approved, ow,
 )
 
 member = Caller(MEMBER, "token-member")
@@ -271,3 +271,41 @@ async def test_bot_server_list_is_paged() -> None:
     assert len(ids) == 201 and seen == [None, "100000000000000199"]
     await client.bot_guild_ids()
     assert len(seen) == 2  # kept for a few minutes
+
+
+async def test_reply_needs_read_history_like_discord(reader: Reader, fake: PostingDiscord) -> None:
+    from discord_mcp.permissions import READ_MESSAGE_HISTORY
+
+    fake.channels[ENG]["permission_overwrites"].append(ow(MEMBER, 1, deny=READ_MESSAGE_HISTORY))
+    with pytest.raises(AccessDenied):
+        await reader.post_message(ENG, "hi", member, reply_to="500000000000000001")
+    assert fake.sent == []
+    assert await reader.post_message(ENG, "hi", member)  # a plain post doesn't need it
+
+
+async def test_no_link_previews_unless_the_person_may_embed_links(reader: Reader, fake: PostingDiscord) -> None:
+    from discord_mcp.permissions import EMBED_LINKS
+
+    await reader.post_message(ENG, "https://example.com", member)
+    fake.channels[ENG]["permission_overwrites"].append(ow(MEMBER, 1, allow=EMBED_LINKS))
+    await reader.post_message(ENG, "https://example.com", member)
+    assert [s["suppress_embeds"] for s in fake.sent] == [True, False]
+
+
+async def test_client_sets_the_suppress_embeds_flag() -> None:
+    import json
+
+    import httpx
+
+    from discord_mcp.discord_api import DiscordClient
+
+    bodies: list[dict[str, object]] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(r.content))
+        return httpx.Response(200, json={"id": "510000000000000001"})
+
+    client = DiscordClient("test", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    await client.send_message(ENG, "hi", suppress_embeds=True)
+    await client.send_message(ENG, "hi")
+    assert bodies[0]["flags"] == 4 and "flags" not in bodies[1]

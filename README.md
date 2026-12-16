@@ -51,7 +51,8 @@ Claude plan, turn off "Help improve Claude" in Claude's privacy settings.
 
 ## Known limits
 
-- Posts come from the bot, so a channel's slow mode applies to the bot as a whole, not to each person.
+- Discord's slow mode doesn't apply to bots, so it doesn't slow down posts made through Claude. The limit of 10 posts
+  a minute for each person still applies. Don't give the bot **Send Messages** in channels that rely on slow mode.
 
 ## Use the hosted version
 

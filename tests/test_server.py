@@ -102,3 +102,35 @@ async def test_app_requires_oauth(monkeypatch) -> None:
         assert "none" in meta["token_endpoint_auth_methods_supported"]
         assert meta["code_challenge_methods_supported"] == ["S256"]
         assert set(meta["scopes_supported"]) >= {"identify", "guilds"}
+
+
+@pytest.mark.parametrize("name", ["DiscordError", "RateLimitedByDiscord", "ReadTimeout"])
+@pytest.mark.parametrize(
+    ("tool", "args", "call"),
+    [
+        ("read_messages", {"channel_id": ENG}, "messages"),
+        ("read_messages", {"channel_id": ENG}, "channel"),
+        ("list_channels", {"server_id": "100000000000000001"}, "guild"),
+        ("list_servers", {}, "user_guilds"),
+        ("post_message", {"channel_id": ENG, "text": "hi"}, "member"),
+    ],
+)
+async def test_discord_outage_is_not_reported_as_no_access(monkeypatch, name, tool, args, call) -> None:
+    import httpx
+
+    from discord_mcp import discord_api
+
+    error = httpx.ReadTimeout("secret detail") if name == "ReadTimeout" else getattr(discord_api, name)("secret detail")
+
+    async def down(*a: object, **k: object) -> None:
+        raise error
+
+    fake = FakeDiscord()
+    monkeypatch.setattr(fake, call, down)
+    signed_in(monkeypatch, member_token)
+    outcomes: list[str] = []
+    mcp = server.build(Reader(fake, approved()), auth=None, record=lambda t, o, u, s: outcomes.append(o))  # type: ignore[arg-type]
+    async with Client(mcp) as c:
+        with pytest.raises(ToolError, match="isn't answering right now") as exc:
+            await c.call_tool(tool, args)
+    assert "secret" not in str(exc.value) and outcomes == ["error"]

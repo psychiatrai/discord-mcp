@@ -16,6 +16,7 @@ API = "https://discord.com/api/v10"
 MAX_RETRY_WAIT = 10.0  # seconds; longer waits fail fast instead of holding the request open
 BOT_GUILDS_TTL = 300.0
 GUILD_PAGE = 200
+SUPPRESS_EMBEDS = 1 << 2  # message flag: no link previews
 MAX_GUILD_PAGES = 25  # up to 5,000 servers
 
 
@@ -170,9 +171,13 @@ class DiscordClient:
         data = _obj(await self._get(f"/channels/{channel_id}/threads/archived/public", {"limit": "50"}))
         return _list(data.get("threads", []))
 
-    async def send_message(self, channel_id: str, content: str, reply_to: str | None = None) -> dict[str, Any]:
+    async def send_message(
+        self, channel_id: str, content: str, reply_to: str | None = None, *, suppress_embeds: bool = False
+    ) -> dict[str, Any]:
         """Post as the bot. Mentions never ping anyone; @everyone, @here and roles are inert."""
         body: dict[str, Any] = {"content": content, "allowed_mentions": {"parse": [], "replied_user": False}}
+        if suppress_embeds:
+            body["flags"] = SUPPRESS_EMBEDS
         if reply_to:
             body["message_reference"] = {"message_id": reply_to, "fail_if_not_exists": True}
         try:

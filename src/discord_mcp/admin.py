@@ -110,7 +110,6 @@ class Admin:
                 "scope": "identify",
                 "redirect_uri": self._redirect,
                 "state": state,
-                "prompt": "none",
             }
         )
         body = (

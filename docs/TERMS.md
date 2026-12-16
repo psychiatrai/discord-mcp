@@ -31,6 +31,11 @@ information. Not affiliated with Discord or Anthropic.
    train AI models, spam, harass, impersonate anyone, or for anything unlawful. You're responsible for what
    you ask Claude to post, so check each post before you approve it. Don't try to read channels you can't see, overload the
    service or get around its limits.
+   **Your Claude account:** messages you ask Claude to read go to Anthropic under your own Claude account, and you're
+   responsible for them. We leave out what Discord marks as age-restricted, explicit, gore or self-harm, but we can't
+   catch what nobody has marked. Don't use the service on channels with content that breaks
+   [Anthropic's Usage Policy](https://www.anthropic.com/legal/aup). Anthropic can limit, suspend or close accounts it
+   believes broke that policy. We have no say in those decisions and, to the extent the law allows, aren't liable for them.
 4. **Sensitive information.** Discord isn't built for health, financial or other sensitive personal
    information. Keep the bot out of channels that hold it.
 5. **Privacy.** See the [privacy policy](PRIVACY.md). We don't store message content.

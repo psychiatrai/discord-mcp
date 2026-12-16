@@ -47,7 +47,8 @@ asked to read it.
 ## Who else handles your data
 
 - **Discord** is where the messages come from. Discord's own privacy policy applies there.
-- **Anthropic (Claude)** receives the messages you ask Claude to read. Your Claude plan's terms and privacy
+- **Anthropic (Claude)** receives the messages you ask Claude to read, under your own Claude account. You're responsible
+  for what you ask it to read (see the [terms](TERMS.md)). Your Claude plan's terms and privacy
   settings decide what happens next. Discord doesn't allow its message content to be used for AI training,
   so on a personal Claude plan please turn off "Help improve Claude".
 - **Amazon Web Services** hosts the service and stores the encrypted sign-in records, in the United States.

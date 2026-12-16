@@ -173,7 +173,6 @@ class RequestAccess:
                 "scope": "identify guilds",
                 "redirect_uri": self._redirect,
                 "state": state,
-                "prompt": "none",
             }
         )
         body = (

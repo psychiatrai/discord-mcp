@@ -41,6 +41,12 @@ when you ask it to, and post messages where your server admins allow it. Use it 
   and access requests each person made (Discord user ID and a count only), plus the IDs and names of servers that asked for
   access (unanswered requests are deleted after 90 days) or were approved, the IDs of blocked people, and slow-mode waits (Discord user ID, channel ID and end time). Logs hold IDs and counts, never message text or search terms.
 
+**You're responsible for what Claude reads on your account.** Messages you ask Claude to read go to Anthropic under your
+own Claude account. We leave out what Discord marks as age-restricted, explicit, gore or self-harm, but can't catch what
+nobody has marked. Don't use the connector on channels with content that breaks
+[Anthropic's Usage Policy](https://www.anthropic.com/legal/aup): Anthropic can limit, suspend or close accounts it believes
+broke it. Each person sees this notice before they connect.
+
 What Claude does with the messages it reads is covered by your Claude plan's terms.
 Discord doesn't allow its message content to be used for AI training, so if you're on a personal
 Claude plan, turn off "Help improve Claude" in Claude's privacy settings.

@@ -58,6 +58,7 @@ class Site:
         m = re.search(r'href="([^"]+oauth2[^"]+)"', start.text)
         assert m
         url = httpx.URL(html.unescape(m.group(1)))
+        assert "prompt" not in url.params  # Discord shows its own approval screen, which a first sign-in needs
         assert url.params["scope"] == "identify" and url.params["redirect_uri"] == f"{BASE}{CALLBACK}"
         return url.params["state"]
 

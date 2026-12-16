@@ -61,6 +61,7 @@ def setup() -> tuple[httpx.AsyncClient, FakeTable, list[str], list[str]]:
 
 async def _sign_in(client: httpx.AsyncClient) -> str:
     start = await client.get(PATH)
+    assert "prompt=" not in start.text  # Discord shows its own approval screen, which a first sign-in needs
     state = re.search(r"state=([^&\"]+)", start.text)
     assert state and STATE_COOKIE in start.cookies
     page = await client.get(CALLBACK, params={"code": "abc", "state": httpx.QueryParams(f"s={state.group(1)}")["s"]})

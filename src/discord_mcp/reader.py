@@ -2,7 +2,8 @@
 
 A person can read (or post in) a channel only when all of these hold:
 - the channel is in a server (no DMs, no group DMs),
-- the server is allowed by this deployment (ALLOWED_GUILD_IDS, when set),
+- the server was approved by this deployment's operator (see approvals.py),
+- neither the server nor the channel is age-restricted,
 - the bot can see it and read its history (Discord enforces this on every bot request),
 - the person is a member of that server and can see the channel and read its history
   (or send messages there, for posting), computed from Discord's own roles and
@@ -21,10 +22,12 @@ import json
 import logging
 import re
 from collections.abc import Iterable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from discord_mcp.approvals import Approvals
 from discord_mcp.discord_api import DiscordClient, DiscordError
 from discord_mcp.permissions import POST, POST_IN_THREAD, READ, can_read, channel_permissions, has
 from discord_mcp.rate_limit import MemoryRateLimiter, RateLimited, RateLimiter
@@ -35,6 +38,10 @@ PUBLIC_THREAD_TYPES = {10, 11}  # announcement and public threads
 PRIVATE_THREAD = 12
 READABLE_TYPES = {0, 5, 15}  # text, announcement, forum
 MAX_POST_CHARS = 2000
+AGE_RESTRICTED_SERVER = 3  # guild nsfw_level
+
+# The ID of the server the current tool call touched, for per-server usage totals.
+current_server: ContextVar[str | None] = ContextVar("current_server", default=None)
 ATTRIBUTION = "-# Posted via Claude for"
 # A line that looks like our attribution, so a post can't pretend to be for someone else.
 _FAKE_ATTRIBUTION = re.compile(r"^\s*-#\s*posted via claude\b.*$", re.IGNORECASE | re.MULTILINE)
@@ -77,7 +84,7 @@ class Reader:
     def __init__(
         self,
         client: DiscordClient,
-        allowed_guild_ids: Iterable[str] = (),
+        approvals: Approvals,
         *,
         max_messages: int = 100,
         max_scan: int = 1000,
@@ -88,7 +95,7 @@ class Reader:
         read_limiter: RateLimiter | None = None,
     ) -> None:
         self._client = client
-        self._allowed_guilds = frozenset(allowed_guild_ids)
+        self._approvals = approvals
         self._max_messages = max_messages
         self._max_scan = max_scan
         self._max_chars = max_chars
@@ -103,14 +110,29 @@ class Reader:
         except RateLimited:
             raise ValueError("Too many requests in a minute. Please wait a moment.") from None
 
-    def _guild_allowed(self, guild_id: str | None) -> bool:
+    async def ensure_not_blocked(self, caller: Caller) -> None:
+        """Deny everything to a person the operator blocked after a misuse report."""
+        try:
+            blocked = await self._approvals.is_blocked_user(caller.user_id)
+        except Exception:  # store unreachable: deny
+            log.warning("block check failed user=%s", caller.user_id)
+            blocked = True
+        if blocked:
+            raise AccessDenied()
+
+    async def _guild_allowed(self, guild_id: str | None) -> bool:
         if not guild_id:
             return False
-        return not self._allowed_guilds or guild_id in self._allowed_guilds
+        try:
+            return await self._approvals.is_approved(guild_id)
+        except Exception:  # approval store unreachable: deny
+            log.warning("approval check failed server=%s", guild_id)
+            return False
 
     async def _guild_context(self, guild_id: str, user_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Guild and the caller's membership. Deny if either is missing."""
-        if not self._guild_allowed(guild_id):
+        """Guild and the caller's membership. Deny if the server isn't approved, is age-restricted,
+        or either is missing."""
+        if not await self._guild_allowed(guild_id):
             raise AccessDenied()
         try:
             guild, member = await asyncio.gather(
@@ -119,6 +141,9 @@ class Reader:
             )
         except DiscordError:
             raise AccessDenied() from None
+        if guild.get("nsfw_level") == AGE_RESTRICTED_SERVER:
+            raise AccessDenied()
+        current_server.set(guild_id)
         return guild, member
 
     @staticmethod
@@ -160,6 +185,8 @@ class Reader:
 
         if base.get("guild_id") != guild_id:
             raise AccessDenied()
+        if channel.get("nsfw") or base.get("nsfw"):
+            raise AccessDenied()  # age-restricted channels are never read or posted in
         if post and ctype == 15:
             raise AccessDenied()  # forums take posts as new threads, which we don't create
         if post and (channel.get("thread_metadata") or {}).get("locked"):
@@ -228,12 +255,9 @@ class Reader:
             )
         except DiscordError:
             raise AccessDenied() from None
-        shared = [
-            {"id": str(g["id"]), "name": g.get("name")}
-            for g in mine
-            if str(g.get("id")) in bot_guilds and self._guild_allowed(str(g.get("id")))
-        ]
-        return shared[: self._max_servers]
+        candidates = [g for g in mine if str(g.get("id")) in bot_guilds][: self._max_servers]
+        approved = await asyncio.gather(*(self._guild_allowed(str(g["id"])) for g in candidates))
+        return [{"id": str(g["id"]), "name": g.get("name")} for g, ok in zip(candidates, approved, strict=True) if ok]
 
     async def list_channels(self, guild_id: str, caller: Caller) -> list[dict[str, Any]]:
         await self._count_read(caller)
@@ -247,7 +271,7 @@ class Reader:
             raise AccessDenied() from None
         out = []
         for ch in channels:
-            if ch.get("type") not in READABLE_TYPES:
+            if ch.get("type") not in READABLE_TYPES or ch.get("nsfw"):
                 continue
             if not can_read(self._perms(guild, member, caller.user_id, ch)):
                 continue

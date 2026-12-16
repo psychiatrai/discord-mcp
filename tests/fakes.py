@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from discord_mcp.approvals import StaticApprovals
 from discord_mcp.discord_api import NotFound
 from discord_mcp.permissions import READ, VIEW_CHANNEL
 
@@ -31,6 +32,12 @@ THREAD_ENG = "300000000000000001"
 PRIVATE_THREAD = "300000000000000002"
 THREAD_CLINICAL = "300000000000000003"
 DM = "400000000000000001"
+
+
+def approved() -> StaticApprovals:
+    """Both servers the bot is in are approved; NO_BOT_GUILD isn't."""
+    return StaticApprovals({GUILD, OTHER_GUILD})
+
 
 USER_TOKENS = {"token-member": MEMBER, "token-guest": GUEST, "token-outsider": OUTSIDER}
 

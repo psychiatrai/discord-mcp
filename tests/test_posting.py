@@ -8,7 +8,7 @@ from discord_mcp.rate_limit import MemoryRateLimiter
 from discord_mcp.reader import AccessDenied, Caller, Reader
 from tests.fakes import (
     BANNED_MEMBER, CLINICAL, DM, ENG, GENERAL, GUEST, MEMBER, OTHER_CH, OUTSIDER, OWNER, PRIVATE_THREAD,
-    THREAD_ENG, PostingDiscord,
+    THREAD_ENG, PostingDiscord, approved,
 )
 
 member = Caller(MEMBER, "token-member")
@@ -22,7 +22,7 @@ def fake() -> PostingDiscord:
 
 @pytest.fixture
 def reader(fake: PostingDiscord) -> Reader:
-    return Reader(fake, rate_limiter=MemoryRateLimiter(3))  # type: ignore[arg-type]
+    return Reader(fake, approved(), rate_limiter=MemoryRateLimiter(3))  # type: ignore[arg-type]
 
 
 async def test_member_posts_with_attribution(reader: Reader, fake: PostingDiscord) -> None:
@@ -69,7 +69,7 @@ async def test_bot_without_send_permission_is_denied(fake: PostingDiscord) -> No
     fake.guilds[list(fake.guilds)[0]]["roles"][0]["permissions"] = str(int(fake.guilds[list(fake.guilds)[0]]["roles"][0]["permissions"]) | SEND_MESSAGES)
     fake._bot_can_send = lambda channel_id: False  # type: ignore[method-assign]
     with pytest.raises(AccessDenied):
-        await Reader(fake).post_message(GENERAL, "hello", member)  # type: ignore[arg-type]
+        await Reader(fake, approved()).post_message(GENERAL, "hello", member)  # type: ignore[arg-type]
     assert fake.sent == []
 
 

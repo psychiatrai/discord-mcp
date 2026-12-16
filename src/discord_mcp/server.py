@@ -9,7 +9,7 @@ Logs carry IDs and counts only, never message content or search terms.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, TypeVar
 
 from fastmcp import FastMCP
@@ -19,7 +19,8 @@ from fastmcp.server.dependencies import get_access_token
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from discord_mcp.reader import AccessDenied, Caller, Reader
+from discord_mcp import usage
+from discord_mcp.reader import AccessDenied, Caller, Reader, current_server
 
 log = logging.getLogger("discord_mcp")
 
@@ -51,31 +52,50 @@ def current_caller() -> Caller:
     return Caller(user_id=str(sub), user_token=token.token)
 
 
-def build(reader: Reader, auth: AuthProvider | None) -> FastMCP:
+Recorder = Callable[[str, str, str | None, str | None], None]
+
+
+def build(reader: Reader, auth: AuthProvider | None, record: Recorder = usage.record) -> FastMCP:
     mcp = FastMCP(
-        "Discord",
+        "Discord (unofficial connector by psychiatrai)",
         instructions=INSTRUCTIONS,
         auth=auth,
         mask_error_details=True,
     )
 
-    async def guarded(coro: Awaitable[T]) -> T:
+    async def guarded(tool: str, call: Callable[[Caller], Awaitable[T]]) -> T:
+        """Run one tool call for the signed-in person and count it (totals only, no content)."""
+        caller = current_caller()
+        current_server.set(None)
+        outcome = "error"
         try:
-            return await coro
-        except (AccessDenied, ValueError) as exc:
+            await reader.ensure_not_blocked(caller)
+            result = await call(caller)
+            outcome = "ok"
+            return result
+        except AccessDenied as exc:
+            outcome = "denied"
             raise ToolError(str(exc)) from None
+        except ValueError as exc:
+            outcome = "rejected"
+            raise ToolError(str(exc)) from None
+        finally:
+            try:
+                record(tool, outcome, caller.user_id, current_server.get())
+            except Exception:  # counting must never break a call
+                log.warning("usage record failed tool=%s", tool)
 
     @mcp.tool(annotations=READ_ONLY)
     async def list_servers() -> list[dict[str, Any]]:
         """List the Discord servers you can read through this connector."""
-        return await guarded(reader.list_servers(current_caller()))
+        return await guarded("list_servers", lambda c: reader.list_servers(c))
 
     @mcp.tool(annotations=READ_ONLY)
     async def list_channels(
         server_id: Annotated[str, Field(description="Server ID from list_servers")],
     ) -> list[dict[str, Any]]:
         """List channels in a server that both you and the bot can read."""
-        return await guarded(reader.list_channels(server_id, current_caller()))
+        return await guarded("list_channels", lambda c: reader.list_channels(server_id, c))
 
     @mcp.tool(annotations=READ_ONLY)
     async def list_threads(
@@ -83,7 +103,7 @@ def build(reader: Reader, auth: AuthProvider | None) -> FastMCP:
         include_archived: Annotated[bool, Field(description="Also list archived public threads")] = False,
     ) -> list[dict[str, Any]]:
         """List public threads (or forum posts) under a channel."""
-        return await guarded(reader.list_threads(channel_id, current_caller(), include_archived))
+        return await guarded("list_threads", lambda c: reader.list_threads(channel_id, c, include_archived))
 
     @mcp.tool(annotations=READ_ONLY)
     async def read_messages(
@@ -97,7 +117,7 @@ def build(reader: Reader, auth: AuthProvider | None) -> FastMCP:
         If `more` is true, older messages were left out to keep the result small: call again
         with `before` set to the first message's ID.
         """
-        return await guarded(reader.read_messages(channel_id, current_caller(), limit, before, after))
+        return await guarded("read_messages", lambda c: reader.read_messages(channel_id, c, limit, before, after))
 
     @mcp.tool(annotations=READ_ONLY)
     async def get_message(
@@ -105,7 +125,7 @@ def build(reader: Reader, auth: AuthProvider | None) -> FastMCP:
         message_id: Annotated[str, Field(description="Message ID")],
     ) -> dict[str, Any]:
         """Fetch one message, for example the one a reply points to."""
-        return await guarded(reader.get_message(channel_id, message_id, current_caller()))
+        return await guarded("get_message", lambda c: reader.get_message(channel_id, message_id, c))
 
     @mcp.tool(annotations=READ_ONLY)
     async def search_recent(
@@ -117,7 +137,7 @@ def build(reader: Reader, auth: AuthProvider | None) -> FastMCP:
 
         If `more` is true, older matches were left out to keep the result small.
         """
-        return await guarded(reader.search_recent(channel_id, query, current_caller(), scan))
+        return await guarded("search_recent", lambda c: reader.search_recent(channel_id, query, c, scan))
 
     @mcp.tool(annotations=POSTS)
     async def post_message(
@@ -129,7 +149,7 @@ def build(reader: Reader, auth: AuthProvider | None) -> FastMCP:
 
         Only use this when the user asked you to post this message.
         """
-        return await guarded(reader.post_message(channel_id, text, current_caller(), reply_to))
+        return await guarded("post_message", lambda c: reader.post_message(channel_id, text, c, reply_to))
 
     return mcp
 
@@ -173,11 +193,19 @@ def create_app() -> Any:
             "http://127.0.0.1:*",
         ],
     )
+    from discord_mcp.approvals import Approvals, DynamoDBApprovals, StaticApprovals
     from discord_mcp.rate_limit import DynamoDBRateLimiter
 
+    # Self-hosters may list their servers in DISCORD_MCP_ALLOWED_GUILD_IDS. Otherwise servers
+    # must be approved in the table (scripts/approve_server.py). Unapproved servers get nothing.
+    approvals: Approvals = (
+        StaticApprovals(config.ALLOWED_GUILD_IDS)
+        if config.ALLOWED_GUILD_IDS
+        else DynamoDBApprovals(config.DYNAMODB_TABLE, config.AWS_REGION)
+    )
     reader = Reader(
         DiscordClient(secrets.bot_token),
-        config.ALLOWED_GUILD_IDS,
+        approvals,
         max_messages=config.MAX_MESSAGES_PER_CALL,
         max_scan=config.MAX_SEARCH_SCAN,
         max_chars=config.MAX_CONTENT_CHARS,

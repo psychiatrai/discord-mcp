@@ -5,8 +5,15 @@
 1. **What this is.** A free service that lets Claude read Discord channels you can already see, and post
    where server admins allow it.
    The source code is public under the MIT licence; these terms cover only our hosted copy.
-2. **Who may use it.** Anyone who may use Discord and Claude. Server admins decide whether the bot is in
-   their server and which channels it can see. Don't use it in a server unless an admin added the bot.
+2. **Who may use it.** You must be 18 or over, which is also Claude's own minimum age, and allowed to use
+   Discord and Claude. Access is given server by server:
+   - **Asking:** a server admin emails info@psychiatr.ai with the server ID and confirms they are an admin.
+   - **What we approve:** only servers that aren't age-restricted or aimed at children, and that won't use
+     the bot in channels with health or other sensitive information.
+   - **Until then:** a server we haven't approved gets nothing, even if the bot was added to it.
+   - **Age-restricted servers and channels** are never read or posted in.
+
+   Server admins decide which channels the bot can see. Don't use it in a server unless an admin added the bot.
 3. **Your responsibilities.** Follow Discord's Terms of Service and Community Guidelines and your Claude
    plan's terms. Don't use the service to collect data about people, build profiles, scrape servers,
    train AI models, spam, harass, impersonate anyone, or for anything unlawful. You're responsible for what
@@ -17,7 +24,8 @@
 5. **Privacy.** See the [privacy policy](PRIVACY.md). We don't store message content.
 6. **Availability.** We provide the service as is, without a guarantee that it will always be available
    or error-free, and we may change limits or end it with reasonable notice. We may suspend access that
-   breaks these terms or puts the service or other people at risk.
+   breaks these terms or puts the service or other people at risk. After a misuse report we may remove a
+   server's approval or block a person from the service.
 7. **Liability.** To the extent the law allows, we aren't liable for indirect or consequential losses,
    and our total liability is limited to USD 100. Nothing here limits liability that can't be limited by law.
 8. **Not affiliated.** We aren't affiliated with or endorsed by Discord Inc. or Anthropic.
@@ -32,5 +40,5 @@ Anyone can report misuse, a breach of these terms or a security issue, including
 use the connector. Email info@psychiatr.ai. For security issues you can also use GitHub's private
 vulnerability reporting (see [SECURITY.md](../SECURITY.md)). Please don't include message text, passwords or tokens.
 
-We review every report and act on it, for example by blocking a user or server. We aim to reply within
+We review every report and act on it, for example by blocking a person or removing a server's approval. We aim to reply within
 5 working days.

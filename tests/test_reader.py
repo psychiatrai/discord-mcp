@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import pytest
 
+from discord_mcp.approvals import StaticApprovals
 from discord_mcp.reader import AccessDenied, Caller, Reader
 from tests.fakes import (
     BANNED_MEMBER, CLINICAL, DM, ENG, GENERAL, GUEST, GUILD, MEMBER, NO_HISTORY, OTHER_CH, OTHER_GUILD,
-    OUTSIDER, OWNER, PRIVATE_THREAD, THREAD_CLINICAL, THREAD_ENG, VOICE, FakeDiscord,
+    OUTSIDER, OWNER, PRIVATE_THREAD, THREAD_CLINICAL, THREAD_ENG, VOICE, FakeDiscord, approved,
 )
 
 member = Caller(MEMBER, "token-member")
@@ -24,7 +25,7 @@ def fake() -> FakeDiscord:
 
 @pytest.fixture
 def reader(fake: FakeDiscord) -> Reader:
-    return Reader(fake, max_chars=20)  # type: ignore[arg-type]
+    return Reader(fake, approved(), max_chars=20)  # type: ignore[arg-type]
 
 
 async def test_member_reads_role_channel_oldest_first(reader: Reader) -> None:
@@ -68,8 +69,8 @@ async def test_denied_without_reading_content(reader: Reader, fake: FakeDiscord,
     assert fake.content_reads == []
 
 
-async def test_guild_allow_list_blocks_other_servers(fake: FakeDiscord) -> None:
-    reader = Reader(fake, {OTHER_GUILD})  # type: ignore[arg-type]
+async def test_unapproved_servers_get_nothing(fake: FakeDiscord) -> None:
+    reader = Reader(fake, StaticApprovals({OTHER_GUILD}))  # type: ignore[arg-type]
     with pytest.raises(AccessDenied):
         await reader.read_messages(GENERAL, member)
     with pytest.raises(AccessDenied):
@@ -128,7 +129,7 @@ async def test_list_servers_never_probes_servers_without_the_bot(reader: Reader,
 
 
 async def test_results_capped_by_size_keeping_newest(fake: FakeDiscord) -> None:
-    reader = Reader(fake, max_result_chars=2_000)  # type: ignore[arg-type]
+    reader = Reader(fake, approved(), max_result_chars=2_000)  # type: ignore[arg-type]
     out = await reader.read_messages(ENG, member, limit=100)
     assert out["more"] is True
     assert 0 < len(out["messages"]) < 100
@@ -140,7 +141,7 @@ async def test_results_capped_by_size_keeping_newest(fake: FakeDiscord) -> None:
 async def test_reads_rate_limited_per_person(fake: FakeDiscord) -> None:
     from discord_mcp.rate_limit import MemoryRateLimiter
 
-    reader = Reader(fake, read_limiter=MemoryRateLimiter(2))  # type: ignore[arg-type]
+    reader = Reader(fake, approved(), read_limiter=MemoryRateLimiter(2))  # type: ignore[arg-type]
     await reader.list_servers(member)
     await reader.read_messages(ENG, member, limit=1)
     with pytest.raises(ValueError, match="Too many"):

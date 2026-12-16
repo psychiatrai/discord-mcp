@@ -13,7 +13,7 @@ Parameters:
   AllowedGuildIds:
     Type: String
     Default: ""
-    Description: Optional comma-separated Discord server IDs. Empty allows any server the bot is in.
+    Description: Optional comma-separated Discord server IDs this copy serves. When empty, approve servers with scripts/approve_server.py.
 
 Resources:
   OAuthTable:
@@ -84,6 +84,37 @@ Resources:
                 - dynamodb:DescribeTable
                 - dynamodb:DescribeTimeToLive
               Resource: !GetAtt OAuthTable.Arn
+
+  # Usage totals for the operator: counts by tool and by server ID, active people per server.
+  # Built from the counts each call writes; no message content or server name is ever logged.
+  UsageDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: discord-mcp-usage
+      DashboardBody: !Sub |
+        {
+          "start": "-P7D",
+          "widgets": [
+            {"type": "log", "x": 0, "y": 0, "width": 24, "height": 8, "properties": {
+              "title": "Servers using the connector (calls, people, denied, errors)",
+              "region": "${AWS::Region}", "view": "table",
+              "query": "SOURCE '${LogGroup}' | filter event = 'tool_call' and ispresent(ServerId) | stats count(*) as calls, count_distinct(user) as people, sum(Outcome = 'denied') as denied, sum(Outcome = 'error') as errors, max(@timestamp) as last_used by ServerId | sort calls desc"}},
+            {"type": "log", "x": 0, "y": 8, "width": 12, "height": 6, "properties": {
+              "title": "Daily totals",
+              "region": "${AWS::Region}", "view": "table",
+              "query": "SOURCE '${LogGroup}' | filter event = 'tool_call' | stats count(*) as calls, count_distinct(user) as people, count_distinct(ServerId) as servers by bin(1d) as day | sort day desc"}},
+            {"type": "log", "x": 12, "y": 8, "width": 12, "height": 6, "properties": {
+              "title": "Calls per server and tool",
+              "region": "${AWS::Region}", "view": "table",
+              "query": "SOURCE '${LogGroup}' | filter event = 'tool_call' and ispresent(ServerId) | stats count(*) as calls by ServerId, Tool | sort calls desc"}},
+            {"type": "metric", "x": 0, "y": 14, "width": 12, "height": 6, "properties": {
+              "title": "Calls by tool and outcome", "region": "${AWS::Region}", "stat": "Sum", "period": 86400,
+              "metrics": [[{"expression": "SEARCH('{DiscordMCP,Tool,Outcome} MetricName=\"Calls\"', 'Sum', 86400)", "id": "e1"}]]}},
+            {"type": "metric", "x": 12, "y": 14, "width": 12, "height": 6, "properties": {
+              "title": "Calls by server", "region": "${AWS::Region}", "stat": "Sum", "period": 86400,
+              "metrics": [[{"expression": "SEARCH('{DiscordMCP,ServerId} MetricName=\"Calls\"', 'Sum', 86400)", "id": "e2"}]]}}
+          ]
+        }
 
 Outputs:
   FunctionUrl:

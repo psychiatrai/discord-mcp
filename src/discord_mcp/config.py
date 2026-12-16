@@ -20,8 +20,8 @@ DISCORD_CLIENT_ID: str = os.environ.get("DISCORD_CLIENT_ID", "")
 # Public HTTPS URL of this server, without a trailing slash.
 BASE_URL: str = os.environ.get("DISCORD_MCP_BASE_URL", "")
 
-# Optional: only these Discord servers can be read. Empty means any server the bot was invited to.
-# Self-hosters who only want their own server should set this.
+# Optional, for self-hosting: the Discord servers this copy serves. When empty, servers must be
+# approved one by one in the DynamoDB table (scripts/approve_server.py). Unapproved servers get nothing.
 ALLOWED_GUILD_IDS: frozenset[str] = _ids(os.environ.get("DISCORD_MCP_ALLOWED_GUILD_IDS", ""))
 
 # Where FastMCP keeps OAuth sign-in records (encrypted, expiring) and per-minute post counters.

@@ -12,14 +12,14 @@ from fastmcp.exceptions import ToolError
 
 from discord_mcp import config, server
 from discord_mcp.reader import Reader
-from tests.fakes import CLINICAL, ENG, MEMBER, FakeDiscord
+from tests.fakes import CLINICAL, ENG, MEMBER, FakeDiscord, approved
 
 READ_TOOLS = {"list_servers", "list_channels", "list_threads", "read_messages", "get_message", "search_recent"}
 
 
 @pytest.fixture
 def mcp():
-    return server.build(Reader(FakeDiscord()), auth=None)  # type: ignore[arg-type]
+    return server.build(Reader(FakeDiscord(), approved()), auth=None, record=lambda *a: None)  # type: ignore[arg-type]
 
 
 def signed_in(monkeypatch: pytest.MonkeyPatch, token: object) -> None:

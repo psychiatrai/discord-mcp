@@ -18,7 +18,11 @@ bot, with a line saying it was posted via Claude for you. That post then lives i
 | Your Discord user ID and sign-in tokens | To know it's you and check your Discord permissions | Encrypted in our database (AWS, United States) | Deleted within a few days after 30 days without use; sooner on request |
 | Claude's OAuth client registration | So Claude can sign you in | Same database | Deleted within a few days after 30 days without use |
 | Usage counters: your Discord user ID and how many reads and posts you made this minute | To limit reading to 60 and posting to 10 a minute | Same database | Stop counting after 2 minutes; deleted within a few days |
-| Logs: time, tool name, Discord user, server, channel and posted-message IDs, message counts | Security, abuse prevention and fixing errors | AWS CloudWatch | 30 days |
+| Approved servers: server ID and approval date | To know which servers may use the service | Same database | Until the server is removed |
+| Blocked people: Discord user ID and date, only after a misuse report | To stop misuse | Same database | Until unblocked |
+| Logs: for each call, the time, tool, outcome, server ID and your Discord user ID; also channel and posted-message IDs and message counts | Usage totals per server, abuse checks, security and fixing errors | AWS CloudWatch | 30 days |
+
+Message content and search terms are never logged, and neither are server names.
 
 ## What we don't keep
 
@@ -53,8 +57,9 @@ Discord and the affected server owners without undue delay.
 
 ## Children
 
-The service is for people old enough to use Discord in their country. We don't knowingly collect more
-than a Discord ID from anyone.
+The service is only for people aged 18 or over, and we don't approve servers aimed at children.
+If you think someone under 18 is using it, email info@psychiatr.ai and we'll block them and delete their
+sign-in records.
 
 ## Changes
 

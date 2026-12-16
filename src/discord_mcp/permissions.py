@@ -18,6 +18,7 @@ ALL = (1 << 64) - 1
 SEND_MESSAGES = 1 << 11
 EMBED_LINKS = 1 << 14
 SEND_MESSAGES_IN_THREADS = 1 << 38
+BYPASS_SLOWMODE = 1 << 52  # since 23 February 2026 the Manage permissions no longer skip slow mode
 
 READ = VIEW_CHANNEL | READ_MESSAGE_HISTORY
 POST = VIEW_CHANNEL | SEND_MESSAGES

@@ -28,11 +28,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 from discord_mcp.approvals import Approvals
-from discord_mcp.discord_api import DiscordClient, NotFound, PostUnconfirmed, Rejected
+from discord_mcp.discord_api import DiscordClient, NotFound, PostUnconfirmed, RateLimitedByDiscord, Rejected
 from discord_mcp.permissions import (
-    EMBED_LINKS, POST, POST_IN_THREAD, READ, READ_MESSAGE_HISTORY, can_read, channel_permissions, has,
+    BYPASS_SLOWMODE, EMBED_LINKS, POST, POST_IN_THREAD, READ, READ_MESSAGE_HISTORY, can_read, channel_permissions, has,
 )
-from discord_mcp.rate_limit import MemoryRateLimiter, RateLimited, RateLimiter
+from discord_mcp.rate_limit import (
+    MemoryRateLimiter, MemorySlowMode, RateLimited, RateLimiter, SlowMode, SlowModeActive,
+)
 
 log = logging.getLogger("discord_mcp")
 
@@ -120,6 +122,7 @@ class Reader:
         max_result_chars: int = 100_000,
         rate_limiter: RateLimiter | None = None,
         read_limiter: RateLimiter | None = None,
+        slow_mode: SlowMode | None = None,
     ) -> None:
         self._client = client
         self._approvals = approvals
@@ -130,6 +133,7 @@ class Reader:
         self._max_result_chars = max_result_chars
         self._rate_limiter: RateLimiter = rate_limiter or MemoryRateLimiter(10)
         self._read_limiter: RateLimiter = read_limiter or MemoryRateLimiter(60)
+        self._slow_mode: SlowMode = slow_mode or MemorySlowMode()
 
     async def _count_read(self, caller: Caller) -> None:
         try:
@@ -398,6 +402,32 @@ class Reader:
         log.info("search_recent user=%s channel=%s scanned=%d hits=%d", caller.user_id, channel_id, seen, len(found))
         return {"messages": items, "more": more}
 
+    async def _start_slow_mode(self, channel: dict[str, Any], perms: int, caller: Caller) -> float | None:
+        """Discord doesn't apply slow mode to bots, so we apply the channel's (or thread's) own wait
+        to each person. As in Discord, only Bypass Slowmode (or owner or admin) skips it.
+        Returns when the wait ends, or None if there isn't one."""
+        try:
+            seconds = int(channel.get("rate_limit_per_user") or 0)
+        except (TypeError, ValueError):
+            seconds = 0
+        if seconds <= 0 or has(perms, BYPASS_SLOWMODE):
+            return None
+        try:
+            return await self._slow_mode.claim(caller.user_id, str(channel.get("id")), min(seconds, 21600))
+        except SlowModeActive as exc:
+            raise ValueError(
+                f"This channel has slow mode on. You can post here again in {exc.wait_seconds} seconds."
+            ) from None
+
+    async def _cancel_slow_mode(self, channel: dict[str, Any], caller: Caller, until: float | None) -> None:
+        """Nothing was posted, so the person shouldn't have to wait."""
+        if until is None:
+            return
+        try:
+            await self._slow_mode.release(caller.user_id, str(channel.get("id")), until)
+        except Exception:  # the wait then just runs out; report the failed post, not this
+            log.warning("slow mode release failed user=%s channel=%s", caller.user_id, channel.get("id"))
+
     async def post_message(
         self, channel_id: str, text: str, caller: Caller, reply_to: str | None = None
     ) -> dict[str, Any]:
@@ -416,10 +446,11 @@ class Reader:
             await self._rate_limiter.hit(caller.user_id)
         except RateLimited:
             raise ValueError("Too many posts in a minute. Please wait a moment.") from None
-        _, perms = await self._access(channel_id, caller, post=True, reply=reply_to is not None)
+        channel, perms = await self._access(channel_id, caller, post=True, reply=reply_to is not None)
         content = f"{body}\n{ATTRIBUTION} <@{caller.user_id}>"
         if len(content) > MAX_POST_CHARS:
             raise ValueError(f"Message is too long (Discord allows {MAX_POST_CHARS} characters including the attribution).")
+        slow_until = await self._start_slow_mode(channel, perms, caller)
         try:
             # The bot may be allowed link previews when the person isn't.
             sent = await self._client.send_message(
@@ -430,7 +461,11 @@ class Reader:
             raise ValueError(
                 "Discord didn't confirm this post. It may have gone through: check the channel before trying again."
             ) from None
+        except RateLimitedByDiscord:
+            await self._cancel_slow_mode(channel, caller, slow_until)
+            raise
         except (NotFound, Rejected):
+            await self._cancel_slow_mode(channel, caller, slow_until)
             raise AccessDenied() from None
         log.info("post_message user=%s channel=%s message=%s", caller.user_id, channel_id, sent.get("id"))
         return {"id": sent.get("id"), "channel_id": channel_id}

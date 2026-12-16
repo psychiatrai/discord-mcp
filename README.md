@@ -52,8 +52,9 @@ Claude plan, turn off "Help improve Claude" in Claude's privacy settings.
 
 ## Known limits
 
-- Discord's slow mode doesn't apply to bots, so it doesn't slow down posts made through Claude. The limit of 10 posts
-  a minute for each person still applies. Don't give the bot **Send Messages** in channels that rely on slow mode.
+- Discord's slow mode doesn't apply to bots, so the connector applies it itself: each person waits the channel's
+  (or thread's) slow-mode time between their posts through Claude. As in Discord, people with **Bypass Slowmode**
+  (and the owner and administrators) don't wait. Posts a person makes directly in Discord don't count towards that wait.
 
 ## Use the hosted version
 

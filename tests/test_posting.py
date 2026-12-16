@@ -316,3 +316,111 @@ async def test_client_sets_the_suppress_embeds_flag() -> None:
     await client.send_message(ENG, "hi", suppress_embeds=True)
     await client.send_message(ENG, "hi")
     assert bodies[0]["flags"] == 4 and "flags" not in bodies[1]
+
+
+async def test_slow_mode_applies_per_person(reader: Reader, fake: PostingDiscord) -> None:
+    fake.channels[ENG]["rate_limit_per_user"] = 30
+    await reader.post_message(ENG, "first", member)
+    with pytest.raises(ValueError, match="slow mode"):
+        await reader.post_message(ENG, "second", member)
+    assert len(fake.sent) == 1
+    owner = Caller(OWNER, "token-owner")  # owners have every permission, Bypass Slowmode included
+    await reader.post_message(ENG, "from the owner", owner)
+    await reader.post_message(ENG, "again", owner)
+    assert len(fake.sent) == 3
+
+
+@pytest.mark.parametrize("channel", [ENG, THREAD_ENG])
+@pytest.mark.parametrize(
+    ("bit", "exempt"),
+    [(1 << 52, True), (1 << 4, False), (1 << 13, False), (1 << 34, False)],
+    ids=["bypass-slowmode", "manage-channels", "manage-messages", "manage-threads"],
+)
+async def test_only_bypass_slowmode_skips_the_wait(
+    reader: Reader, fake: PostingDiscord, channel: str, bit: int, exempt: bool
+) -> None:
+    fake.channels[channel]["rate_limit_per_user"] = 30
+    fake.channels[ENG]["permission_overwrites"].append(ow(MEMBER, 1, allow=bit))
+    await reader.post_message(channel, "first", member)
+    if exempt:
+        await reader.post_message(channel, "second", member)
+    else:
+        with pytest.raises(ValueError, match="slow mode"):
+            await reader.post_message(channel, "second", member)
+    assert len(fake.sent) == (2 if exempt else 1)
+
+
+async def test_threads_use_their_own_slow_mode(reader: Reader, fake: PostingDiscord) -> None:
+    fake.channels[ENG]["rate_limit_per_user"] = 30
+    await reader.post_message(THREAD_ENG, "one", member)
+    await reader.post_message(THREAD_ENG, "two", member)  # the thread itself has none
+    await reader.post_message(ENG, "three", member)
+    assert len(fake.sent) == 3
+
+
+@pytest.mark.parametrize("error", ["NotFound", "Rejected", "RateLimitedByDiscord", "PostUnconfirmed"])
+async def test_refused_post_starts_no_wait(
+    reader: Reader, fake: PostingDiscord, monkeypatch: pytest.MonkeyPatch, error: str
+) -> None:
+    from discord_mcp import discord_api
+
+    async def fail(*args: object, **kwargs: object) -> None:
+        raise getattr(discord_api, error)("x")
+
+    fake.channels[ENG]["rate_limit_per_user"] = 21600
+    with monkeypatch.context() as m:
+        m.setattr(fake, "send_message", fail)
+        with pytest.raises((AccessDenied, ValueError, discord_api.RateLimitedByDiscord)):
+            await reader.post_message(ENG, "first", member)
+    if error == "PostUnconfirmed":  # it may have been posted, so the wait stays
+        with pytest.raises(ValueError, match="slow mode"):
+            await reader.post_message(ENG, "second", member)
+    else:
+        await reader.post_message(ENG, "second", member)
+
+
+async def test_no_slow_mode_no_wait(reader: Reader, fake: PostingDiscord) -> None:
+    await reader.post_message(ENG, "one", member)
+    await reader.post_message(ENG, "two", member)
+    assert len(fake.sent) == 2
+
+
+def test_dynamodb_slow_mode_reports_remaining_wait() -> None:
+    import time
+
+    from discord_mcp.rate_limit import DynamoDBSlowMode, SlowModeActive
+
+    class Failed(Exception):
+        def __init__(self, item: dict) -> None:
+            self.response = {"Item": item}
+
+    class Table:
+        exceptions = type("E", (), {"ConditionalCheckFailedException": Failed})
+        items: dict = {}
+
+        def put_item(self, **kw):  # noqa: ANN003, ANN201
+            key = kw["Item"]["key"]["S"]
+            old = self.items.get(key)
+            if old and int(old["until"]["N"]) > int(kw["ExpressionAttributeValues"][":now"]["N"]):
+                raise Failed(old)
+            self.items[key] = kw["Item"]
+
+        def delete_item(self, **kw):  # noqa: ANN003, ANN201
+            key = kw["Key"]["key"]["S"]
+            old = self.items.get(key)
+            if not old or old["until"] != kw["ExpressionAttributeValues"][":until"]:
+                raise Failed({})
+            del self.items[key]
+
+    slow = DynamoDBSlowMode("t", "us-east-1", client=Table())
+    until = slow._claim_sync(MEMBER, ENG, 120)
+    with pytest.raises(SlowModeActive) as exc:
+        slow._claim_sync(MEMBER, ENG, 120)
+    assert 100 < exc.value.wait_seconds <= 120
+    stored = Table.items[f"{MEMBER}:{ENG}"]
+    assert set(stored) == {"collection", "key", "until", "ttl"}  # IDs and times only
+    assert int(stored["ttl"]["N"]) > time.time()
+    slow._release_sync(MEMBER, ENG, until - 1)  # an older claim can't cancel a newer wait
+    assert Table.items
+    slow._release_sync(MEMBER, ENG, until)
+    assert not Table.items

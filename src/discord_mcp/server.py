@@ -199,7 +199,7 @@ def create_app() -> Any:
         ],
     )
     from discord_mcp.approvals import Approvals, DynamoDBApprovals, StaticApprovals
-    from discord_mcp.rate_limit import DynamoDBRateLimiter
+    from discord_mcp.rate_limit import DynamoDBRateLimiter, DynamoDBSlowMode
 
     # Self-hosters may list their servers in DISCORD_MCP_ALLOWED_GUILD_IDS. Otherwise servers
     # must be approved in the table (scripts/approve_server.py). Unapproved servers get nothing.
@@ -217,6 +217,7 @@ def create_app() -> Any:
         max_servers=config.MAX_SERVERS_CHECKED,
         max_result_chars=config.MAX_RESULT_CHARS,
         rate_limiter=DynamoDBRateLimiter(config.DYNAMODB_TABLE, config.AWS_REGION, config.POSTS_PER_MINUTE),
+        slow_mode=DynamoDBSlowMode(config.DYNAMODB_TABLE, config.AWS_REGION),
         read_limiter=DynamoDBRateLimiter(
             config.DYNAMODB_TABLE, config.AWS_REGION, config.READS_PER_MINUTE, collection="read-rate"
         ),

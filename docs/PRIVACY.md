@@ -18,6 +18,7 @@ bot, with a line saying it was posted via Claude for you. That post then lives i
 | Your Discord user ID and sign-in tokens | To know it's you and check your Discord permissions | Encrypted in our database (AWS, United States) | Deleted within a few days after 30 days without use |
 | Claude's OAuth client registration | So Claude can sign you in | Same database | Deleted within a few days after 30 days without use |
 | Usage counters: your Discord user ID and how many reads and posts you made this minute, and how many access requests you made today | To limit reading to 60 and posting to 10 in each clock minute, and access requests to 5 a day | Same database | Expire within 2 minutes (2 days for access requests); deleted within a few days after that |
+| Slow mode: your Discord user ID, a channel ID and when you may post there again, only in channels with slow mode on | To apply the channel's slow mode to posts made through the bot | Same database | Expires with the wait; deleted within a few days after that |
 | Access requests: server ID, server name and request date | So we can review the request | Same database | Until we approve or decline it. Unanswered requests expire after 90 days and are deleted within a few days after that |
 | Approved servers: server ID, server name and approval date | To know which servers may use the service | Same database | Until the approval is revoked |
 | Blocked people: Discord user ID and date, only after a misuse report | To stop misuse | Same database | Until unblocked |

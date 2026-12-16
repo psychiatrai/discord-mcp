@@ -83,3 +83,94 @@ class DynamoDBRateLimiter:
 
     async def hit(self, user_id: str) -> None:
         await asyncio.to_thread(self._hit_sync, user_id)
+
+
+class SlowModeActive(Exception):
+    def __init__(self, wait_seconds: int) -> None:
+        super().__init__(f"wait {wait_seconds}s")
+        self.wait_seconds = wait_seconds
+
+
+class SlowMode(Protocol):
+    async def claim(self, user_id: str, channel_id: str, seconds: int) -> float:
+        """Start the person's wait here and return when it ends. Raise SlowModeActive if one is running."""
+
+    async def release(self, user_id: str, channel_id: str, until: float) -> None:
+        """Undo the claim that returned `until`, because nothing was posted."""
+
+
+class MemorySlowMode:
+    """For tests and single-process self-hosting."""
+
+    def __init__(self) -> None:
+        self._until: dict[tuple[str, str], float] = {}
+
+    async def claim(self, user_id: str, channel_id: str, seconds: int) -> float:
+        now = time.monotonic()
+        until = self._until.get((user_id, channel_id), 0.0)
+        if until > now:
+            raise SlowModeActive(int(until - now) + 1)
+        self._until[(user_id, channel_id)] = now + seconds
+        return now + seconds
+
+    async def release(self, user_id: str, channel_id: str, until: float) -> None:
+        if self._until.get((user_id, channel_id)) == until:
+            del self._until[(user_id, channel_id)]
+
+
+class DynamoDBSlowMode:
+    """Discord's slow mode, applied per person to posts made through the shared bot.
+
+    One record per person and channel: the user ID, channel ID and the time they may post again.
+    It expires with the wait (DynamoDB deletes it within a few days). No message content.
+    """
+
+    COLLECTION = "slow-mode"
+
+    def __init__(self, table: str, region: str, client: Any = None) -> None:
+        if client is None:
+            import boto3
+
+            client = boto3.client("dynamodb", region_name=region)
+        self._client = client
+        self._table = table
+
+    def _claim_sync(self, user_id: str, channel_id: str, seconds: int) -> int:
+        now = int(time.time())
+        try:
+            self._client.put_item(
+                TableName=self._table,
+                Item={
+                    "collection": {"S": self.COLLECTION},
+                    "key": {"S": f"{user_id}:{channel_id}"},
+                    "until": {"N": str(now + seconds)},
+                    "ttl": {"N": str(now + seconds + 60)},
+                },
+                ConditionExpression="attribute_not_exists(#u) OR #u <= :now",
+                ExpressionAttributeNames={"#u": "until"},
+                ExpressionAttributeValues={":now": {"N": str(now)}},
+                ReturnValuesOnConditionCheckFailure="ALL_OLD",
+            )
+        except self._client.exceptions.ConditionalCheckFailedException as exc:
+            old = getattr(exc, "response", {}).get("Item", {}).get("until", {}).get("N")
+            wait = max(1, int(old) - now) if old and str(old).isdigit() else seconds
+            raise SlowModeActive(wait) from None
+        return now + seconds
+
+    def _release_sync(self, user_id: str, channel_id: str, until: float) -> None:
+        try:
+            self._client.delete_item(
+                TableName=self._table,
+                Key={"collection": {"S": self.COLLECTION}, "key": {"S": f"{user_id}:{channel_id}"}},
+                ConditionExpression="#u = :until",
+                ExpressionAttributeNames={"#u": "until"},
+                ExpressionAttributeValues={":until": {"N": str(int(until))}},
+            )
+        except self._client.exceptions.ConditionalCheckFailedException:
+            pass  # a newer post has started its own wait: leave it
+
+    async def claim(self, user_id: str, channel_id: str, seconds: int) -> float:
+        return await asyncio.to_thread(self._claim_sync, user_id, channel_id, seconds)
+
+    async def release(self, user_id: str, channel_id: str, until: float) -> None:
+        await asyncio.to_thread(self._release_sync, user_id, channel_id, until)

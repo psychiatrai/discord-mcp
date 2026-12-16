@@ -157,6 +157,8 @@ To use your own host name, such as `connectors.example.com`, deploy in us-east-1
 
 1. In AWS Certificate Manager (us-east-1), request a public certificate for the host and add the DNS record it
    shows. Wait until it says **Issued**.
+   In a new AWS account, CloudFront may refuse to create anything until AWS Support has verified the account.
+   Opening that case is free.
 2. Deploy with `CustomDomain=connectors.example.com CertificateArn=<its ARN>`. `BaseUrl` and `AdminBaseUrl` aren't
    needed any more: `BASE_URL` is now `https://connectors.example.com/discord`, and the operator page is at
    `https://connectors.example.com/discord/admin`.

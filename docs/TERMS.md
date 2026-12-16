@@ -12,7 +12,8 @@
    - **Deciding:** we review each request by hand. We may decline it, or revoke an approval later.
    - **What we approve:** only servers that aren't age-restricted or aimed at children, and that won't use
      the bot in channels with health or other sensitive information.
-   - **Until then:** a server we haven't approved gets nothing, even if the bot was added to it.
+   - **Until then:** a server we haven't approved gets nothing, even if the bot was added to it. If it isn't
+     approved within 7 days of adding the bot, the bot leaves the server.
    - **Age-restricted channels, and servers Discord marks as age-restricted or explicit,** are never read or posted in.
 
    Server admins decide which channels the bot can see. Don't use it in a server unless an admin added the bot.

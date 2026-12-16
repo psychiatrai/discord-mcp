@@ -13,5 +13,7 @@ as Discord's Developer Terms require.
 - Posting where you or the bot aren't allowed to send messages, posting without the "Posted via Claude" line,
   or a post that pings anyone
 - Any way to make the server edit, delete, react, send DMs or change anything else in Discord
+  (the daily clean-up leaving unapproved servers is the one built-in exception)
+- Any way to make the bot leave an approved server
 - Message content, search terms or tokens appearing in logs or storage
 - Sign-in flaws: token theft, redirect tricks, consent bypass

@@ -1,4 +1,4 @@
-"""Minimal Discord REST client: GET requests, plus one POST to send a message.
+"""Minimal Discord REST client: GET requests, one POST to send a message, and one DELETE for the bot to leave a server.
 
 Nothing about people or messages is cached. Only the bot's own user ID and the list of
 server IDs the bot is in are kept in memory (the list for 5 minutes).
@@ -88,6 +88,8 @@ class DiscordClient:
                 raise Rejected(f"discord returned {resp.status_code}")
             if resp.status_code >= 500:
                 raise DiscordError(f"discord returned {resp.status_code}")
+            if resp.status_code == 204:
+                return None
             return resp.json()
         raise RateLimitedByDiscord("rate limited")
 
@@ -113,6 +115,14 @@ class DiscordClient:
         return await self._all_guilds(user_token)
 
     # --- as the bot ---
+
+    async def all_bot_guilds(self) -> list[dict[str, Any]]:
+        """Every server the bot is in, fresh (no cache). Used by the daily clean-up."""
+        return await self._all_guilds(None)
+
+    async def leave_guild(self, guild_id: str) -> None:
+        """The bot leaves a server. Only the daily clean-up calls this, never a person's request."""
+        await self._request("DELETE", f"/users/@me/guilds/{guild_id}")
 
     async def bot_user_id(self) -> str:
         if self._bot_user_id is None:

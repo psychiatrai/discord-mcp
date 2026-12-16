@@ -10,7 +10,8 @@ when you ask it to, and post messages where your server admins allow it. Use it 
 
 - **Reads by default, posts only where allowed.** It can list servers, channels and threads, read
   messages and search recent history. It can post or reply only in channels where an admin has
-  given the bot **Send Messages**. There's no code that edits, deletes, reacts, sends DMs or changes settings.
+  given the bot **Send Messages**. There's no code that edits, deletes, reacts, sends DMs or changes settings. The only other
+  thing the bot does by itself is leave servers that weren't approved within 7 days.
 - **Posting is clearly labelled and can't ping.** Posts come from the bot and end with
   "Posted via Claude for @you". @everyone, @here, role and user mentions never notify anyone.
   Each person can make at most 10 posts and 60 read requests in each clock minute.
@@ -61,7 +62,8 @@ The hosted version is for people aged 18 or over, in servers we have approved.
    there, and list only those servers. Pick one and tick the three declarations: it isn't age-restricted,
    it isn't aimed at children, and the bot won't be let into channels with health or other sensitive
    information (see the [terms](docs/TERMS.md)). We approve requests by hand; open the page again to see the
-   status. Until we approve it, a server gets nothing, even if the bot was added.
+   status. Until we approve it, a server gets nothing, even if the bot was added. If the bot is added and the
+   server isn't approved within 7 days, the bot leaves; add it again once it's approved.
 2. **Invite the bot** (server admin): open the invite link *(coming soon)*. It asks for no permissions.
 3. **Pick channels** (server admin): in each channel or category Claude may read, open
    **Edit Channel > Permissions**, add the bot, and allow **View Channel** and **Read Message History**.
@@ -128,6 +130,10 @@ added to `--parameter-overrides`. Then, in the Discord Developer Portal under **
 Your copy serves only servers you allow. Either set `AllowedGuildIds` (which becomes
 `DISCORD_MCP_ALLOWED_GUILD_IDS`), or leave it empty and approve servers one by one (see
 "Approve servers and block people" below). The Request access page exists only when it's empty.
+Either way, a daily job (`discord-mcp-cleanup`) makes the bot leave any server that still isn't allowed
+7 days after the bot joined it. It runs at 05:00 UTC. If the bot joined your server more than 7 days before
+you deploy, allow the server before the first run. If you revoke a server later, the bot leaves at the next
+run, because the 7 days count from when it joined.
 
 To get an email when an admin requests access, also set `OperatorEmail=you@example.com`. AWS then sends
 that address a subscription email: open it and click **Confirm subscription**, or no notices arrive.

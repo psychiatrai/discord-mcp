@@ -29,6 +29,8 @@ when you ask it to, and post messages where your server admins allow it. Use it 
   Private threads and DMs are never readable.
 - **Only approved servers.** A server gets nothing until the operator of that copy has approved it, even if
   the bot was added. Age-restricted channels, and servers Discord marks as age-restricted or explicit, are skipped: never read or posted in.
+  Attachments and cards that Discord's scanning marks as explicit or gore are left out too. Discord doesn't tell bots why something
+  is restricted, and can't flag what nobody has labelled, so admins must also keep the bot out of unlabelled channels like that.
   The operator can also block a person after a misuse report.
 - **Server admins stay in control.** The bot sees only the channels an admin grants it.
   Kick the bot and access stops at once.
@@ -66,7 +68,8 @@ The hosted version is for people aged 18 or over, in servers we have approved.
 
 1. **Request access** (server admin): open `BASE_URL/request-access` *(link coming soon)* and sign in with
    Discord. We check with Discord that you own the server or have **Manage Server** or **Administrator**
-   there, and list only those servers. Pick one and tick the three declarations: it isn't age-restricted,
+   there, and list only those servers. Pick one and tick the three declarations: it isn't age-restricted
+   and the bot won't see adult content, gore, gambling or regulated goods,
    it isn't aimed at children, and the bot won't be let into channels with health or other sensitive
    information (see the [terms](docs/TERMS.md)). We approve requests by hand; open the page again to see the
    status. Until we approve it, a server gets nothing, even if the bot was added. If the bot is added and the

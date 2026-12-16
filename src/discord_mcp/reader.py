@@ -42,7 +42,12 @@ PUBLIC_THREAD_TYPES = {10, 11}  # announcement and public threads
 PRIVATE_THREAD = 12
 READABLE_TYPES = {0, 5, 15}  # text, announcement, forum
 MAX_POST_CHARS = 2000
-ADULT_SERVER_LEVELS = {1, 3}  # guild nsfw_level: explicit, age-restricted
+# Guild nsfw_level: 0 default, 2 safe. Anything else is refused: 1 explicit, 3 age-restricted, missing, or a level
+# Discord adds later. Discord gives bots no reason (gore, gambling and so on) for a server or channel, only this
+# level and each channel's nsfw flag.
+ALLOWED_SERVER_LEVELS = {0, 2}
+# Attachment and embed flags set by Discord's content scanning: explicit, gore.
+FLAGGED_MEDIA = 1 << 4 | 1 << 6
 
 # The ID of the server the current tool call touched, for per-server usage totals.
 current_server: ContextVar[str | None] = ContextVar("current_server", default=None)
@@ -111,6 +116,11 @@ def _dicts(value: Any) -> list[dict[str, Any]]:
     return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
 
 
+def _unflagged(value: Any) -> list[dict[str, Any]]:
+    """Attachments or embeds, without those Discord's content scanning marked as explicit or gore."""
+    return [v for v in _dicts(value) if not (isinstance(v.get("flags"), int) and v["flags"] & FLAGGED_MEDIA)]
+
+
 def _footer(embed: dict[str, Any]) -> str:
     footer = embed.get("footer")
     return _text(footer.get("text")) if isinstance(footer, dict) else ""
@@ -119,7 +129,7 @@ def _footer(embed: dict[str, Any]) -> str:
 def _embed_text(msg: dict[str, Any]) -> str:
     """Every word search should look at in a message's embeds."""
     parts: list[str] = []
-    for embed in _dicts(msg.get("embeds")):
+    for embed in _unflagged(msg.get("embeds")):
         parts += [_text(embed.get("title")), _text(embed.get("description"))]
         for field in _dicts(embed.get("fields")):
             parts += [_text(field.get("name")), _text(field.get("value"))]
@@ -184,6 +194,16 @@ class Reader:
             log.warning("approval check failed server=%s", guild_id)
             return False
 
+    async def _listable(self, guild_id: str) -> bool:
+        """Approved and not age-restricted, so even a restricted server's name isn't passed on."""
+        if not await self._guild_allowed(guild_id):
+            return False
+        try:
+            guild = await self._client.guild(guild_id)
+        except (NotFound, Rejected):
+            return False
+        return guild.get("nsfw_level") in ALLOWED_SERVER_LEVELS
+
     async def _guild_context(self, guild_id: str, user_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
         """Guild and the caller's membership. Deny if the server isn't approved, is age-restricted,
         or either is missing."""
@@ -196,7 +216,7 @@ class Reader:
             )
         except (NotFound, Rejected):
             raise AccessDenied() from None
-        if guild.get("nsfw_level") in ADULT_SERVER_LEVELS:
+        if guild.get("nsfw_level") not in ALLOWED_SERVER_LEVELS:
             raise AccessDenied()
         current_server.set(guild_id)
         return guild, member
@@ -290,7 +310,7 @@ class Reader:
         thread = msg.get("thread") or {}
         if thread.get("id") and thread.get("type") in PUBLIC_THREAD_TYPES:
             out["thread"] = {"id": thread["id"], "name": thread.get("name")}
-        files = [a.get("filename") for a in msg.get("attachments") or [] if a.get("filename")]
+        files = [a.get("filename") for a in _unflagged(msg.get("attachments")) if a.get("filename")]
         if files:
             out["attachments"] = files
         embeds = self._format_embeds(msg)
@@ -311,7 +331,7 @@ class Reader:
             return kept + (" [truncated]" if len(kept) < len(text) else "")
 
         out: list[dict[str, Any]] = []
-        for embed in _dicts(msg.get("embeds")):
+        for embed in _unflagged(msg.get("embeds")):
             if left <= 0:
                 break
             item: dict[str, Any] = {}
@@ -355,7 +375,7 @@ class Reader:
         except (NotFound, Rejected):
             raise AccessDenied() from None
         candidates = [g for g in mine if str(g.get("id")) in bot_guilds][: self._max_servers]
-        approved = await asyncio.gather(*(self._guild_allowed(str(g["id"])) for g in candidates))
+        approved = await asyncio.gather(*(self._listable(str(g["id"])) for g in candidates))
         return [{"id": str(g["id"]), "name": g.get("name")} for g, ok in zip(candidates, approved, strict=True) if ok]
 
     async def list_channels(self, guild_id: str, caller: Caller) -> list[dict[str, Any]]:

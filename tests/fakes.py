@@ -61,14 +61,14 @@ class FakeDiscord:
             GUILD: {
                 "id": GUILD,
                 "owner_id": OWNER,
-                "name": "Acme",
+                "name": "Acme", "nsfw_level": 0,
                 "roles": [
                     {"id": GUILD, "permissions": str(READ)},
                     {"id": ROLE_ENG, "permissions": "0"},
                     {"id": ROLE_BOT, "permissions": "0"},
                 ],
             },
-            OTHER_GUILD: {"id": OTHER_GUILD, "owner_id": OWNER, "name": "Other", "roles": [{"id": OTHER_GUILD, "permissions": str(READ)}]},
+            OTHER_GUILD: {"id": OTHER_GUILD, "owner_id": OWNER, "name": "Other", "nsfw_level": 0, "roles": [{"id": OTHER_GUILD, "permissions": str(READ)}]},
         }
         self.members = {
             (GUILD, MEMBER): {"roles": [ROLE_ENG]},

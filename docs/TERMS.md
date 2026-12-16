@@ -19,6 +19,9 @@ information. Not affiliated with Discord or Anthropic.
    - **Until then:** a server we haven't approved gets nothing, even if the bot was added to it. If it isn't
      approved within 7 days of adding the bot, the bot leaves the server.
    - **Age-restricted channels, and servers Discord marks as age-restricted or explicit,** are never read or posted in.
+     Server admins must also keep the bot out of any channel with sexually explicit content, gore, other adult content,
+     gambling, or dangerous or regulated goods, even if the channel isn't labelled. If we learn of one, we may remove
+     the server's approval.
 
    Server admins decide which channels the bot can see. Don't use it in a server unless an admin added the bot.
 3. **Your responsibilities.** Follow Discord's Terms of Service and Community Guidelines and your Claude

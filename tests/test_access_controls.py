@@ -62,15 +62,37 @@ async def test_age_restricted_channels_and_threads_denied(fake_discord: FakeDisc
     assert fake_discord.content_reads == []
 
 
-@pytest.mark.parametrize("level", [1, 3])  # explicit, age-restricted
-async def test_adult_servers_denied(fake_discord: FakeDiscord, level: int) -> None:
+@pytest.mark.parametrize("level", [1, 3, 4, None, "0"])  # explicit, age-restricted, then levels we don't know
+async def test_adult_servers_denied(fake_discord: FakeDiscord, level: object) -> None:
     reader = Reader(fake_discord, approved())  # type: ignore[arg-type]
     fake_discord.guilds[GUILD]["nsfw_level"] = level
     with pytest.raises(AccessDenied):
         await reader.read_messages(GENERAL, member)
     with pytest.raises(AccessDenied):
         await reader.list_channels(GUILD, member)
+    assert await reader.list_servers(member) == []  # not even its name
     assert fake_discord.content_reads == []
+
+
+@pytest.mark.parametrize("level", [0, 2])  # default, safe
+async def test_ordinary_servers_allowed(fake_discord: FakeDiscord, level: int) -> None:
+    reader = Reader(fake_discord, approved())  # type: ignore[arg-type]
+    fake_discord.guilds[GUILD]["nsfw_level"] = level
+    assert [s["id"] for s in await reader.list_servers(member)] == [GUILD]
+    assert (await reader.read_messages(GENERAL, member))["messages"]
+
+
+@pytest.mark.parametrize("flag", [1 << 4, 1 << 6])  # explicit, gore
+async def test_media_flagged_by_discord_is_left_out(fake_discord: FakeDiscord, flag: int) -> None:
+    reader = Reader(fake_discord, approved())  # type: ignore[arg-type]
+    fake_discord.history = [{
+        "id": "500000000000000999", "content": "hello",
+        "attachments": [{"filename": "bad.png", "flags": flag | 1}, {"filename": "ok.png", "flags": 1 << 5}, {"filename": "plain.txt"}],
+        "embeds": [{"title": "bad card", "flags": flag}, {"title": "fine card", "flags": 0}],
+    }]
+    out = (await reader.read_messages(GENERAL, member))["messages"][0]
+    assert out["attachments"] == ["ok.png", "plain.txt"] and out["embeds"] == [{"title": "fine card"}]
+    assert (await reader.search_recent(GENERAL, "bad card", member))["messages"] == []
 
 
 def _signed_in(monkeypatch: pytest.MonkeyPatch, user: str = MEMBER) -> None:

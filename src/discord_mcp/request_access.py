@@ -67,7 +67,10 @@ SECURITY_HEADERS = {
 BLOCKED = "This account can't request access."
 
 DECLARATIONS = {
-    "not_age_restricted": "This server isn't age-restricted and has no adult content where the bot can see.",
+    "not_age_restricted": (
+        "This server isn't age-restricted, and the bot won't see any channel with sexually explicit content, gore, "
+        "other adult content, gambling, or dangerous or regulated goods."
+    ),
     "not_for_children": "This server isn't aimed at children, and its members are 13 or older (Discord's minimum).",
     "no_sensitive": "We won't let the bot see channels with health, medical or other sensitive information.",
 }

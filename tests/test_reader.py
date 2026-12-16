@@ -131,7 +131,7 @@ async def test_long_content_truncated(reader: Reader, fake: FakeDiscord) -> None
 
 async def test_list_servers_never_probes_servers_without_the_bot(reader: Reader, fake: FakeDiscord) -> None:
     await reader.list_servers(member)
-    assert fake.guild_calls == []  # uses the bot's own server list, no per-server requests
+    assert set(fake.guild_calls) <= {GUILD, OTHER_GUILD}  # the two the bot is in  # uses the bot's own server list, no per-server requests
 
 
 async def test_results_capped_by_size_keeping_newest(fake: FakeDiscord) -> None:

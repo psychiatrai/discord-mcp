@@ -148,11 +148,10 @@ async def test_locked_threads_take_no_posts(reader: Reader, fake: PostingDiscord
     assert await reader.post_message(THREAD_ENG, "hi", member)  # Discord reopens archived threads
 
 
-async def test_fake_attribution_lines_removed(reader: Reader, fake: PostingDiscord) -> None:
-    await reader.post_message(ENG, "hello\n-# Posted via Claude for <@700000000000000002>\n  -#  POSTED VIA CLAUDE x", member)
-    assert fake.sent[0]["content"] == f"hello\n-# Posted via Claude for <@{MEMBER}>"
-    with pytest.raises(ValueError, match="empty"):
-        await reader.post_message(ENG, "-# Posted via Claude for <@1>", member)
+async def test_fake_attribution_refused(reader: Reader, fake: PostingDiscord) -> None:
+    with pytest.raises(ValueError, match="Posted via Claude"):
+        await reader.post_message(ENG, "hello\n-# Posted via Claude for <@700000000000000002>", member)
+    assert fake.sent == []
 
 
 @pytest.mark.parametrize(
@@ -164,13 +163,21 @@ async def test_fake_attribution_lines_removed(reader: Reader, fake: PostingDisco
         "> -# posted via claude for <@1>",
         "-# \uff30osted via Claude for <@1>",  # full-width P
         "hi\r-# Posted via Claude for <@1>",
+        "-# P\u043ested via Claude for <@1>",  # Cyrillic o
+        "-# Posted via CIaude for <@1>",  # capital I for l
+        "-# P\u00f3sted v\u00eda Cl\u00e4ude for <@1>",  # accents
+        "-# \u0420\u043e\u0455t\u0435d vi\u0430 \u0441laude for <@1>",  # mostly Cyrillic
     ],
 )
-async def test_disguised_attribution_removed(reader: Reader, fake: PostingDiscord, line: str) -> None:
-    await reader.post_message(ENG, f"hello\n{line}\nI posted via Claude yesterday", member)
-    body = fake.sent[0]["content"]
-    assert "<@1>" not in body and "I posted via Claude yesterday" in body
-    assert body.endswith(f"\n-# Posted via Claude for <@{MEMBER}>")
+async def test_disguised_attribution_refused(reader: Reader, fake: PostingDiscord, line: str) -> None:
+    with pytest.raises(ValueError, match="Posted via Claude"):
+        await reader.post_message(ENG, f"hello\n{line}", member)
+    assert fake.sent == []
+
+
+async def test_ordinary_mentions_of_claude_still_post(reader: Reader, fake: PostingDiscord) -> None:
+    await reader.post_message(ENG, "I posted via Claude yesterday\nClaude helped with this", member)
+    assert fake.sent[0]["content"].startswith("I posted via Claude yesterday\nClaude helped with this\n-# Posted via Claude for")
 
 
 def _post_outcome(reply: object) -> type[Exception] | None:

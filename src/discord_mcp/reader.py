@@ -74,17 +74,31 @@ def _timed_out(member: dict[str, Any]) -> bool:
     return when > datetime.now(UTC)
 
 
-def _without_fake_attribution(text: str) -> str:
-    """Drop lines that start like our attribution, so a post can't pretend to be for someone else.
+# Letters from other scripts (and digits) that look like the Latin letters in "posted via claude".
+# l, I, 1 and | all count as the same letter, since many fonts draw them alike.
+_LOOKALIKES = str.maketrans(
+    {
+        "а": "a", "α": "a", "с": "c", "ϲ": "c", "ԁ": "d", "е": "e", "ε": "e", "і": "i", "ι": "i",
+        "ӏ": "i", "l": "i", "1": "i", "|": "i", "ο": "o", "о": "o", "0": "o", "р": "p", "ρ": "p",
+        "ѕ": "s", "τ": "t", "т": "t", "υ": "u", "ս": "u", "ν": "v", "ѵ": "v",
+    }
+)
 
-    Compares letters and digits only, so extra spaces, markdown or invisible characters don't help.
-    """
 
-    def fake(line: str) -> bool:
-        plain = unicodedata.normalize("NFKC", line).casefold()
-        return "".join(c for c in plain if c.isalnum()).startswith("postedviaclaude")
+def _skeleton(text: str) -> str:
+    """Letters only, folded so that spacing, markdown, accents, invisible characters and common
+    lookalike letters all compare equal."""
+    plain = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text).casefold())
+    plain = "".join(c for c in plain if not unicodedata.combining(c)).translate(_LOOKALIKES)
+    return "".join(c for c in plain if c.isalnum())
 
-    return "\n".join(line for line in text.splitlines() if not fake(line))
+
+_ATTRIBUTION_SKELETON = _skeleton("Posted via Claude")
+
+
+def _has_fake_attribution(text: str) -> bool:
+    """True if a line starts like our attribution, so the post could pretend to be for someone else."""
+    return any(_skeleton(line).startswith(_ATTRIBUTION_SKELETON) for line in text.splitlines())
 
 
 def snowflake(value: str) -> str:
@@ -389,9 +403,14 @@ class Reader:
     ) -> dict[str, Any]:
         """Post as the bot, attributed to the caller. Mentions never ping."""
         reply_to = snowflake(reply_to) if reply_to else None
-        body = _without_fake_attribution(text).strip()
+        body = text.strip()
         if not body:
             raise ValueError("Message is empty.")
+        if _has_fake_attribution(body):
+            # Refused rather than quietly edited, so the person sees exactly what gets posted.
+            raise ValueError(
+                'Please remove the line that looks like "Posted via Claude for ...". The connector adds that line itself.'
+            )
         # Counted before the access check on purpose, so denied attempts can't be used to probe quickly.
         try:
             await self._rate_limiter.hit(caller.user_id)

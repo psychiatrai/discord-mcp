@@ -1,6 +1,6 @@
 # Terms of use: hosted Discord reader for Claude
 
-*Draft. Effective date: [date]. Operator: [operator legal name] ("we"). Contact: [support email].*
+*Draft. Effective date: [date]. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
 
 1. **What this is.** A free, read-only service that lets Claude read Discord channels you can already see.
    The source code is public under the MIT licence; these terms cover only our hosted copy.

@@ -135,6 +135,7 @@ def build(
     ) -> dict[str, Any]:
         """Read recent messages from a channel or public thread, oldest first.
 
+        `embeds` holds the text of cards, which alert bots use instead of plain messages.
         If `more` is true, older messages were left out to keep the result small: call again
         with `before` set to the first message's ID.
         """

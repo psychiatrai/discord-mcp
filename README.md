@@ -49,9 +49,9 @@ Claude plan, turn off "Help improve Claude" in Claude's privacy settings.
 | `list_servers` | Servers you're in that also have the bot |
 | `list_channels` | Channels in a server that both you and the bot can read |
 | `list_threads` | Public threads or forum posts under a channel |
-| `read_messages` | Up to 100 messages, oldest first, with paging |
+| `read_messages` | Up to 100 messages, oldest first, with paging. Includes the text of cards (embeds) posted by bots |
 | `get_message` | One message, for example the one a reply points to |
-| `search_recent` | Text search over up to 1,000 recent messages (Discord gives bots no search API) |
+| `search_recent` | Text search over up to 1,000 recent messages, including cards (Discord gives bots no search API) |
 | `post_message` | Post in a channel or public thread, or reply to a message (asks you first) |
 
 ## Known limits

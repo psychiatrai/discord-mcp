@@ -103,6 +103,30 @@ def _has_fake_attribution(text: str) -> bool:
     return any(_skeleton(line).startswith(_ATTRIBUTION_SKELETON) for line in text.splitlines())
 
 
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _dicts(value: Any) -> list[dict[str, Any]]:
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def _footer(embed: dict[str, Any]) -> str:
+    footer = embed.get("footer")
+    return _text(footer.get("text")) if isinstance(footer, dict) else ""
+
+
+def _embed_text(msg: dict[str, Any]) -> str:
+    """Every word search should look at in a message's embeds."""
+    parts: list[str] = []
+    for embed in _dicts(msg.get("embeds")):
+        parts += [_text(embed.get("title")), _text(embed.get("description"))]
+        for field in _dicts(embed.get("fields")):
+            parts += [_text(field.get("name")), _text(field.get("value"))]
+        parts.append(_footer(embed))
+    return "\n".join(p for p in parts if p)
+
+
 def snowflake(value: str) -> str:
     if not value.isdigit() or not 15 <= len(value) <= 21:
         raise AccessDenied()
@@ -269,8 +293,42 @@ class Reader:
         files = [a.get("filename") for a in msg.get("attachments") or [] if a.get("filename")]
         if files:
             out["attachments"] = files
-        if msg.get("embeds"):
-            out["embeds"] = len(msg["embeds"])
+        embeds = self._format_embeds(msg)
+        if embeds:
+            out["embeds"] = embeds
+        return out
+
+    def _format_embeds(self, msg: dict[str, Any]) -> list[dict[str, Any]]:
+        """The text of a message's embeds. Alert bots often put everything here and leave the message empty.
+        All of one message's embeds share a single max_chars allowance."""
+        left = self._max_chars
+
+        def cut(value: Any) -> str:
+            nonlocal left
+            text = _text(value)
+            kept = text[:left]
+            left -= len(kept)
+            return kept + (" [truncated]" if len(kept) < len(text) else "")
+
+        out: list[dict[str, Any]] = []
+        for embed in _dicts(msg.get("embeds")):
+            if left <= 0:
+                break
+            item: dict[str, Any] = {}
+            for key in ("title", "description"):
+                if text := cut(embed.get(key)):
+                    item[key] = text
+            fields = []
+            for field in _dicts(embed.get("fields")):
+                if left <= 0:
+                    break
+                fields.append({"name": cut(field.get("name")), "value": cut(field.get("value"))})
+            if fields:
+                item["fields"] = fields
+            if footer := cut(_footer(embed)):
+                item["footer"] = footer
+            # A picture or video has no text; say it's there.
+            out.append(item or {"type": _text(embed.get("type")) or "unknown"})
         return out
 
     def _capped(self, msgs: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
@@ -394,7 +452,9 @@ class Reader:
                 if not batch:
                     break
                 seen += len(batch)
-                found += [m for m in batch if needle in str(m.get("content") or "").lower()]
+                found += [
+                    m for m in batch if needle in str(m.get("content") or "").lower() or needle in _embed_text(m).lower()
+                ]
                 before = str(batch[-1]["id"])
         except (NotFound, Rejected):
             raise AccessDenied() from None

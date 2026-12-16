@@ -153,3 +153,55 @@ async def test_reads_rate_limited_per_person(fake: FakeDiscord) -> None:
     with pytest.raises(ValueError, match="Too many"):
         await reader.list_channels(GUILD, member)
     assert (await reader.read_messages(ENG, owner, limit=1))["messages"]  # others unaffected
+
+
+def alert(**embed: object) -> dict:
+    return {"id": "500000000000000999", "author": {"id": "1", "username": "alerts", "bot": True}, "content": "",
+            "embeds": [embed]}
+
+
+async def test_embed_text_is_readable(fake: FakeDiscord) -> None:
+    """Alert bots leave the message empty and put everything in a card."""
+    fake.history = [
+        alert(title="High CPU", description="api-1 over 90%", fields=[{"name": "Env", "value": "staging"}],
+              footer={"text": "Test alerts", "icon_url": "https://example.test/i.png"}, url="https://example.test"),
+    ]
+    reader = Reader(fake, approved())  # type: ignore[arg-type]
+    expected = [{"title": "High CPU", "description": "api-1 over 90%",
+                 "fields": [{"name": "Env", "value": "staging"}], "footer": "Test alerts"}]
+    assert (await reader.read_messages(ENG, member))["messages"][0]["embeds"] == expected
+    assert (await reader.get_message(ENG, "500000000000000999", member))["embeds"] == expected
+    for query in ("high cpu", "OVER 90%", "env", "Staging", "test alerts"):
+        found = (await reader.search_recent(ENG, query, member))["messages"]
+        assert [m["embeds"] for m in found] == [expected], query
+    assert (await reader.search_recent(ENG, "example.test", member))["messages"] == []
+
+
+async def test_embeds_of_one_message_share_a_length_cap(reader: Reader, fake: FakeDiscord) -> None:
+    message = alert(title="t" * 15, description="d" * 15, fields=[{"name": "n", "value": "v"}], footer={"text": "f"})
+    message["embeds"] *= 10
+    fake.history = [message]
+    out = (await reader.read_messages(ENG, member))["messages"][0]["embeds"]  # this reader's cap is 20
+    assert out == [{"title": "t" * 15, "description": "d" * 5 + " [truncated]", "footer": " [truncated]"}]
+
+
+@pytest.mark.parametrize(
+    ("embeds", "expected"),
+    [
+        ([{"type": "image", "url": "https://example.test/i.png"}], [{"type": "image"}]),
+        ([{"title": None, "fields": None, "footer": None}], [{"type": "unknown"}]),
+        ([{"title": 5, "fields": ["x", {"name": "n"}], "footer": "x"}, "x"], [{"fields": [{"name": "n", "value": ""}]}]),
+        ("x", None), (None, None), ([], None),
+    ],
+)
+async def test_odd_embeds_never_break_reading(reader: Reader, fake: FakeDiscord, embeds: object, expected: object) -> None:
+    fake.history = [{**alert(), "embeds": embeds}]
+    assert (await reader.read_messages(ENG, member))["messages"][0].get("embeds") == expected
+    assert (await reader.search_recent(ENG, "nothing", member))["messages"] == []
+
+
+async def test_embed_text_counts_towards_the_result_cap(fake: FakeDiscord) -> None:
+    fake.history = [alert(description="d" * 300) for _ in range(10)]
+    reader = Reader(fake, approved(), max_result_chars=1000)  # type: ignore[arg-type]
+    out = await reader.read_messages(ENG, member)
+    assert out["more"] is True and 0 < len(out["messages"]) < 4

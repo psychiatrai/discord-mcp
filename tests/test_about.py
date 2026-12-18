@@ -91,4 +91,4 @@ async def test_people_are_told_they_are_responsible_before_they_connect() -> Non
         assert r.text.count("You're responsible for what your AI assistant reads on your account.") == 1
         assert r.text.index("responsible for what your AI assistant reads") < r.text.index("Allow Access</button>")
         assert "https://www.anthropic.com/legal/aup" in r.text and int(r.headers["content-length"]) == len(r.content)
-        assert "responsible for what Claude reads" not in (await c.get("/discord/other")).text
+        assert "responsible for what your AI assistant reads" not in (await c.get("/discord/other")).text

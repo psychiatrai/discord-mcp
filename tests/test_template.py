@@ -53,8 +53,15 @@ def test_only_the_operator_page_can_read_its_signing_key() -> None:
 def test_every_log_is_kept_30_days() -> None:
     groups = [r["Properties"] for r in RESOURCES.values() if r["Type"] == "AWS::Logs::LogGroup"]
     functions = {r["Properties"]["FunctionName"] for r in RESOURCES.values() if r["Type"] == "AWS::Serverless::Function"}
+    functions.remove("discord-mcp-edge-auth-header")  # writes no logs at all (next test)
     assert {g["LogGroupName"] for g in groups} == {f"/aws/lambda/{f}" for f in functions}
     assert {g["RetentionInDays"] for g in groups} == {30}
+
+
+def test_edge_function_may_not_write_logs_or_anything_else() -> None:
+    role = RESOURCES["EdgeAuthHeaderRole"]["Properties"]
+    assert set(role) == {"AssumeRolePolicyDocument"}
+    assert set(RESOURCES["EdgeAuthHeaderFunction"]["Properties"]) & {"Policies", "Environment"} == set()
 
 
 @pytest.mark.parametrize("name", ["AdminUrl"])

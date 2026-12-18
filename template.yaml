@@ -284,27 +284,47 @@ Resources:
           return request;
         }
 
-  EdgeResponseFunction:
+  EdgeAuthHeaderFunction:
     # Lambda function URLs rename a response's WWW-Authenticate header to x-amzn-remapped-www-authenticate. MCP apps
     # read that header on the 401 to learn that the server uses OAuth and where its sign-in details are, so put it back.
-    Type: AWS::CloudFront::Function
+    # A Lambda@Edge origin-response function, because CloudFront skips viewer-response functions for replies
+    # of 400 or more. It runs only for /discord/mcp and sees headers only, never a body.
+    # Lambda@Edge must live in us-east-1, can't use arm64, and its copies take a few hours to clear after it is
+    # removed from the distribution, so deleting the stack can fail at first: delete it again later.
+    Type: AWS::Serverless::Function
     Condition: HasDomain
     Properties:
-      Name: discord-mcp-edge-response
-      AutoPublish: true
-      FunctionConfig:
-        Comment: Restore the WWW-Authenticate header for MCP clients
-        Runtime: cloudfront-js-2.0
-      FunctionCode: |
-        function handler(event) {
-          var response = event.response;
-          var remapped = response.headers['x-amzn-remapped-www-authenticate'];
-          if (remapped && !response.headers['www-authenticate']) {
-            response.headers['www-authenticate'] = remapped;
-            delete response.headers['x-amzn-remapped-www-authenticate'];
-          }
-          return response;
-        }
+      FunctionName: discord-mcp-edge-auth-header
+      Description: Restore the WWW-Authenticate header for MCP clients
+      Runtime: python3.13
+      Architectures: [x86_64]
+      Handler: index.handler
+      MemorySize: 128
+      Timeout: 5
+      AutoPublishAlias: live
+      Role: !GetAtt EdgeAuthHeaderRole.Arn
+      InlineCode: |
+        def handler(event, context):
+            response = event["Records"][0]["cf"]["response"]
+            headers = response["headers"]
+            remapped = headers.get("x-amzn-remapped-www-authenticate")
+            if remapped and "www-authenticate" not in headers:
+                headers["www-authenticate"] = [{"key": "WWW-Authenticate", "value": h["value"]} for h in remapped]
+                del headers["x-amzn-remapped-www-authenticate"]
+            return response
+
+  # No permissions at all, not even for logs: Lambda@Edge writes logs in whichever region it ran, where nothing could
+  # set how long they are kept. CloudFront's own metrics still show errors from it.
+  EdgeAuthHeaderRole:
+    Type: AWS::IAM::Role
+    Condition: HasDomain
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: [lambda.amazonaws.com, edgelambda.amazonaws.com] }
+            Action: sts:AssumeRole
 
   Distribution:
     Type: AWS::CloudFront::Distribution
@@ -347,7 +367,6 @@ Resources:
           ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03  # Managed-SecurityHeadersPolicy
           FunctionAssociations:
             - { EventType: viewer-request, FunctionARN: !GetAtt EdgeFunction.FunctionARN }
-            - { EventType: viewer-response, FunctionARN: !GetAtt EdgeResponseFunction.FunctionARN }
         CacheBehaviors:
           - !If
             - HasAdminPage
@@ -361,6 +380,18 @@ Resources:
               FunctionAssociations:
                 - { EventType: viewer-request, FunctionARN: !GetAtt EdgeFunction.FunctionARN }
             - !Ref AWS::NoValue
+          # The MCP endpoint itself, with the sign-in header put back (EdgeAuthHeaderFunction). Same settings as the default.
+          - PathPattern: /discord/mcp
+            TargetOriginId: server
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+            ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+            FunctionAssociations:
+              - { EventType: viewer-request, FunctionARN: !GetAtt EdgeFunction.FunctionARN }
+            LambdaFunctionAssociations:
+              - { EventType: origin-response, LambdaFunctionARN: !Ref EdgeAuthHeaderFunction.Version }
           # The public discovery documents (discovery.py) are the same for everyone, so the edge keeps them for an hour
           # and they don't use up the function's limited concurrency. No cookies or headers reach the server here.
           - PathPattern: /.well-known/ai-catalog.json

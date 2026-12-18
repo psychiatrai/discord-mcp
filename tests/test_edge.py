@@ -1,4 +1,5 @@
-"""The CloudFront function in template.yaml: only our own paths and cookies get through. Runs it with Node."""
+"""The edge functions in template.yaml: only our own paths and cookies get through (run with Node), and MCP apps
+see the sign-in header."""
 
 from __future__ import annotations
 
@@ -66,25 +67,41 @@ def test_everything_else_stops_at_the_edge(uri: str) -> None:
 
 
 def edge_response(headers: dict[str, str]) -> dict[str, Any]:
-    """What the viewer-response function sends back for a response with these headers."""
-    if NODE is None:
-        pytest.skip("needs Node")
-    m = re.search(r"EdgeResponseFunction:.*?FunctionCode: \|\n(.*?)\n\n  \w", TEMPLATE, re.S)
+    """What the Lambda@Edge origin-response function passes on for a 401 with these headers."""
+    m = re.search(r"EdgeAuthHeaderFunction:.*?InlineCode: \|\n(.*?)\n\n  \S", TEMPLATE, re.S)
     assert m
-    event = {"response": {"statusCode": 401, "headers": {k: {"value": v} for k, v in headers.items()}}}
-    script = f"{textwrap.dedent(m.group(1))}\nconsole.log(JSON.stringify(handler({json.dumps(event)})));"
-    result: dict[str, Any] = json.loads(subprocess.run([NODE, "-e", script], capture_output=True, check=True).stdout)
+    space: dict[str, Any] = {}
+    exec(textwrap.dedent(m.group(1)), space)  # noqa: S102 - our own template's code
+    cf_headers = {k.lower(): [{"key": k, "value": v}] for k, v in headers.items()}
+    event = {"Records": [{"cf": {"config": {"eventType": "origin-response"}, "response": {"status": "401", "headers": cf_headers}}}]}
+    result: dict[str, Any] = space["handler"](event, None)
     return result
 
 
 def test_sign_in_header_is_restored_for_mcp_clients() -> None:
     challenge = 'Bearer resource_metadata="https://connectors.example.test/.well-known/oauth-protected-resource/discord/mcp"'
-    headers = edge_response({"x-amzn-remapped-www-authenticate": challenge, "content-type": "application/json"})["headers"]
-    assert headers["www-authenticate"] == {"value": challenge}
-    assert "x-amzn-remapped-www-authenticate" not in headers and headers["content-type"] == {"value": "application/json"}
+    response = edge_response({"x-amzn-Remapped-WWW-Authenticate": challenge, "Content-Type": "application/json"})
+    headers = response["headers"]
+    assert headers["www-authenticate"] == [{"key": "WWW-Authenticate", "value": challenge}]
+    assert "x-amzn-remapped-www-authenticate" not in headers
+    assert headers["content-type"] == [{"key": "Content-Type", "value": "application/json"}]
+    assert response["status"] == "401"
 
 
 def test_responses_without_the_header_are_unchanged() -> None:
-    assert edge_response({"content-type": "text/html"})["headers"] == {"content-type": {"value": "text/html"}}
-    both = edge_response({"www-authenticate": "Bearer a", "x-amzn-remapped-www-authenticate": "Bearer b"})["headers"]
-    assert both["www-authenticate"] == {"value": "Bearer a"}
+    assert edge_response({"Content-Type": "text/html"})["headers"] == {
+        "content-type": [{"key": "Content-Type", "value": "text/html"}]
+    }
+    both = edge_response({"WWW-Authenticate": "Bearer a", "x-amzn-remapped-www-authenticate": "Bearer b"})["headers"]
+    assert both["www-authenticate"] == [{"key": "WWW-Authenticate", "value": "Bearer a"}]
+
+
+def test_header_fix_runs_on_error_replies_for_the_mcp_endpoint_only() -> None:
+    """Viewer-response functions skip replies of 400 or more, so the fix must be an origin-response Lambda@Edge."""
+    assert "EventType: viewer-response" not in TEMPLATE
+    assert TEMPLATE.count("LambdaFunctionAssociations:") == 1
+    behaviour = re.search(r"- PathPattern: /discord/mcp\n(.*?)\n          (?:#|- )", TEMPLATE, re.S)
+    assert behaviour
+    assert "{ EventType: origin-response, LambdaFunctionARN: !Ref EdgeAuthHeaderFunction.Version }" in behaviour.group(1)
+    assert "FunctionARN: !GetAtt EdgeFunction.FunctionARN" in behaviour.group(1)  # paths and cookies still checked
+    assert "Architectures: [x86_64]" in TEMPLATE.split("EdgeAuthHeaderFunction:")[1].split("InlineCode:")[0]

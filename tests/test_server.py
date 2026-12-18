@@ -230,7 +230,10 @@ async def test_discovery_at_the_top_of_a_host(monkeypatch) -> None:
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base) as c:
         [entry] = (await c.get("/.well-known/ai-catalog.json")).json()["entries"]
         assert entry["url"] == f"{base}/mcp/server-card"
-        assert (await c.get("/mcp/server-card")).json()["remotes"][0]["url"] == f"{base}/mcp"
+        card = (await c.get("/mcp/server-card")).json()
+        assert card["remotes"][0]["url"] == f"{base}/mcp"
+        # Someone else's copy never presents itself as ours.
+        assert card["name"] == "test.example.discord-mcp/discord" and "psychiatrai" not in card["title"]
 
 
 @pytest.mark.parametrize(

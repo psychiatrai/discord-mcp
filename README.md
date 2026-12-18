@@ -18,7 +18,7 @@ when you ask it to, and post messages where your server admins allow it. Use it 
   thing the bot does by itself is leave servers that weren't approved within 7 days.
 - **Posting is clearly labelled and can't ping.** Posts come from the bot and end with
   "Posted via an AI assistant for @you". @everyone, @here, role and user mentions never notify anyone.
-  A post that contains its own "Posted via ..." line, or one disguised in the common ways, is refused.
+  A post with any line that starts "Posted via", even disguised in the common ways, is refused, so nobody can fake that line.
   Each person can make at most 10 posts and 60 read requests in each clock minute.
   Claude and ChatGPT ask you before each post, unless you have set this tool to always allow. Keep that approval on:
   a message your assistant reads could try to trick it into posting.

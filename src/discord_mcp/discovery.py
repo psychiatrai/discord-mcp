@@ -11,16 +11,18 @@ from __future__ import annotations
 import hashlib
 import json
 from typing import Any
+from urllib.parse import urlsplit
 
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from discord_mcp.config import url_path
+from discord_mcp.config import HOSTED_HOST, url_path
 
 VERSION = "0.2.0"  # keep in step with pyproject.toml and server.json
-NAME = "io.github.psychiatrai/discord-mcp"
+NAME = "io.github.psychiatrai/discord-mcp"  # our hosted copy's name in the MCP Registry
 TITLE = "Discord connector (unofficial, by psychiatrai)"
+SELF_HOSTED_TITLE = "Discord connector (unofficial)"
 # A card's description is at most 100 characters.
 DESCRIPTION = "Read Discord channels you can see, and post where admins allow it. Sign in with Discord."
 REPOSITORY = "https://github.com/psychiatrai/discord-mcp"
@@ -37,12 +39,20 @@ CORS = {
 }
 
 
+def _host(base_url: str) -> str:
+    return urlsplit(base_url).hostname or ""
+
+
 def server_card(base_url: str) -> dict[str, Any]:
+    """Our hosted copy uses its registry name. A self-hosted copy is named after its own host (reverse DNS),
+    so it never claims to be ours."""
+    host = _host(base_url)
+    hosted = host == HOSTED_HOST
     return {
         "$schema": CARD_SCHEMA,
-        "name": NAME,
+        "name": NAME if hosted else ".".join(reversed(host.split("."))) + "/discord",
         "version": VERSION,
-        "title": TITLE,
+        "title": TITLE if hosted else SELF_HOSTED_TITLE,
         "description": DESCRIPTION,
         "websiteUrl": REPOSITORY,
         "repository": {"url": REPOSITORY, "source": "github"},
@@ -51,7 +61,7 @@ def server_card(base_url: str) -> dict[str, Any]:
 
 
 def ai_catalog(base_url: str) -> dict[str, Any]:
-    host = base_url.split("://", 1)[-1].split("/", 1)[0]
+    host = _host(base_url)
     return {
         "specVersion": "1.0",
         "entries": [

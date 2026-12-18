@@ -78,3 +78,61 @@ def test_one_copy_is_kept_warm_for_quick_sign_in_checks() -> None:
     }
     assert "AWS_LWA_PASS_THROUGH_PATH" not in function["Environment"]["Variables"]  # default /events, a 404 in the app
     assert function["MemorySize"] >= 1024
+
+
+def _paths(statement: dict[str, Any]) -> set[str]:
+    """URI path prefixes a WAF scope-down statement matches."""
+    if "OrStatement" in statement:
+        return {p for s in statement["OrStatement"]["Statements"] for p in _paths(s)}
+    match = statement["ByteMatchStatement"]
+    assert match["FieldToMatch"] == {"UriPath": {}} and match["PositionalConstraint"] == "STARTS_WITH"
+    assert match["TextTransformations"] == [{"Priority": 0, "Type": "LOWERCASE"}]
+    return {match["SearchString"]}
+
+
+def test_firewall_limits_browser_pages_but_never_the_mcp_endpoint() -> None:
+    """Claude and ChatGPT reach /mcp and /token from shared company servers, so limits by address stay off there."""
+    firewall = RESOURCES["Firewall"]["Properties"]
+    assert firewall["Scope"] == "CLOUDFRONT" and firewall["DefaultAction"] == {"Allow": {}}
+    rules = {r["Name"]: r for r in firewall["Rules"]}
+    assert len(rules) <= 5  # CloudFront's free plan allows 5
+    browser = {"/discord/authorize", "/discord/consent", "/discord/auth/callback", "/discord/request-access", "/discord/admin"}
+    limited = rules["browser-pages-per-address"]["Statement"]["RateBasedStatement"]
+    assert _paths(limited["ScopeDownStatement"]) == browser and limited["Limit"] == 100
+    register = rules["app-registrations-per-address"]["Statement"]["RateBasedStatement"]
+    assert _paths(register["ScopeDownStatement"]) == {"/discord/register"} and register["Limit"] == 20
+    reputation = rules["known-bad-addresses"]["Statement"]["ManagedRuleGroupStatement"]
+    assert _paths(reputation["ScopeDownStatement"]) == browser | {"/discord/register"}
+    for rule in rules.values():
+        for path in ("/discord/mcp", "/discord/token", "/discord/revoke", "/.well-known/"):
+            assert all(not path.startswith(p) for p in _paths(_scope(rule))), (rule["Name"], path)
+
+
+def _scope(rule: dict[str, Any]) -> dict[str, Any]:
+    statement = rule["Statement"]
+    inner = statement.get("RateBasedStatement") or statement.get("ManagedRuleGroupStatement")
+    assert inner
+    scope: dict[str, Any] = inner["ScopeDownStatement"]
+    return scope
+
+
+def test_firewall_keeps_no_request_samples() -> None:
+    """Sign-in URLs can hold one-time codes."""
+    firewall = RESOURCES["Firewall"]["Properties"]
+    configs = [firewall["VisibilityConfig"], *(r["VisibilityConfig"] for r in firewall["Rules"])]
+    assert all(c["SampledRequestsEnabled"] is False for c in configs)
+
+
+def test_both_functions_only_answer_requests_from_cloudfront() -> None:
+    config = RESOURCES["Distribution"]["Properties"]["DistributionConfig"]
+    assert config["WebACLId"] == {"Fn::GetAtt": ["Firewall", "Arn"]}
+    origins = [config["Origins"][0], config["Origins"][1]["Fn::If"][1]]
+    for o in origins:
+        [header] = o["OriginCustomHeaders"]
+        assert header["HeaderName"] == "x-origin-verify"
+        assert header["HeaderValue"] == {"Fn::Sub": "{{resolve:secretsmanager:${OriginSecret}:SecretString}}"}
+    for function in ("Function", "AdminFunction"):
+        variables = RESOURCES[function]["Properties"]["Environment"]["Variables"]
+        assert variables["DISCORD_MCP_ORIGIN_SECRET_ID"] == {"Fn::If": ["HasDomain", {"Ref": "OriginSecret"}, ""]}
+        readable = [r for s in _statements(function) if "secretsmanager:GetSecretValue" in _actions(s) for r in s["Resource"]]
+        assert {"Fn::If": ["HasDomain", {"Ref": "OriginSecret"}, {"Ref": "AWS::NoValue"}]} in readable

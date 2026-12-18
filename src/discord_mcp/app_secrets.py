@@ -62,3 +62,11 @@ def load_admin_key() -> str:
     if len(key) < 32:
         raise ValueError("the operator page's signing key is too short")
     return key
+
+
+def load_origin_secret() -> str | None:
+    """The header value CloudFront adds to every request (origin.py), or None without CloudFront in front."""
+    local = os.environ.get("DISCORD_MCP_ORIGIN_SECRET")  # local runs
+    if local:
+        return local
+    return _read(config.ORIGIN_SECRET_ID) if config.ORIGIN_SECRET_ID else None

@@ -1,6 +1,6 @@
 # Privacy policy: hosted Discord connector for Claude and ChatGPT
 
-*Draft. Effective date: [date]. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
+*Effective date: 19 December 2026. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
 
 An independent, open-source developer tool run by psychiatrai. It is not part of the psychiatrai mental-health
 platform or any clinic on it, and has no access to their systems or patient records. It isn't meant for health
@@ -54,7 +54,9 @@ asked to read it.
   in ChatGPT.
 - **Amazon Web Services** hosts the service and stores the encrypted sign-in records, in the United States.
   Requests first pass through Amazon CloudFront, usually at a location near whoever sends them, which may be outside
-  the United States. We keep no copies or access logs there.
+  the United States. We keep no copies or access logs there. Its firewall counts requests by IP address for a few
+  minutes to block floods and addresses with a bad reputation on the sign-in and Request access pages. It keeps
+  only totals, with no addresses or request samples.
   If you're in the EU, the UK or another country with transfer rules, your data goes to the US under AWS's
   data processing terms, which include the European Commission's standard contractual clauses and the UK addendum.
 

@@ -235,6 +235,12 @@ To use your own host name, such as `connectors.example.com`, deploy in us-east-1
 
 CloudFront then passes on only the connector's own paths and cookies, so cookies from other sites on your domain never
 reach it. It keeps no access logs and caches only the two public discovery documents, for an hour.
+An AWS WAF firewall limits each IP address to 100 loads of the sign-in, consent, Request access and operator pages and
+20 app registrations in 5 minutes, and blocks addresses on AWS's bad-reputation list there. The MCP endpoint isn't
+limited by address, because Claude and ChatGPT reach it from shared servers. CloudFront also sends a secret header
+(made by AWS, in its own secret) that both functions check, so nobody can skip the firewall by calling the function
+URLs directly. On pay-as-you-go pricing the firewall costs about $8 a month plus $0.60 per million requests; subscribe
+the distribution to CloudFront's free flat-rate plan in the CloudFront console to pay nothing for it.
 A small Lambda@Edge function also restores the `WWW-Authenticate` header that Lambda function URLs rename, so Claude
 and ChatGPT detect the sign-in method by themselves. It runs only for `/discord/mcp`, has no permissions and writes no
 logs, and costs about $0.60 per million calls. Without a custom domain, choose **OAuth** by hand when you add the

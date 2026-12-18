@@ -63,3 +63,28 @@ def test_trailing_slash_is_dropped() -> None:
 )
 def test_everything_else_stops_at_the_edge(uri: str) -> None:
     assert edge(uri) == {"statusCode": 404, "statusDescription": "Not Found"}
+
+
+def edge_response(headers: dict[str, str]) -> dict[str, Any]:
+    """What the viewer-response function sends back for a response with these headers."""
+    if NODE is None:
+        pytest.skip("needs Node")
+    m = re.search(r"EdgeResponseFunction:.*?FunctionCode: \|\n(.*?)\n\n  \w", TEMPLATE, re.S)
+    assert m
+    event = {"response": {"statusCode": 401, "headers": {k: {"value": v} for k, v in headers.items()}}}
+    script = f"{textwrap.dedent(m.group(1))}\nconsole.log(JSON.stringify(handler({json.dumps(event)})));"
+    result: dict[str, Any] = json.loads(subprocess.run([NODE, "-e", script], capture_output=True, check=True).stdout)
+    return result
+
+
+def test_sign_in_header_is_restored_for_mcp_clients() -> None:
+    challenge = 'Bearer resource_metadata="https://connectors.example.test/.well-known/oauth-protected-resource/discord/mcp"'
+    headers = edge_response({"x-amzn-remapped-www-authenticate": challenge, "content-type": "application/json"})["headers"]
+    assert headers["www-authenticate"] == {"value": challenge}
+    assert "x-amzn-remapped-www-authenticate" not in headers and headers["content-type"] == {"value": "application/json"}
+
+
+def test_responses_without_the_header_are_unchanged() -> None:
+    assert edge_response({"content-type": "text/html"})["headers"] == {"content-type": {"value": "text/html"}}
+    both = edge_response({"www-authenticate": "Bearer a", "x-amzn-remapped-www-authenticate": "Bearer b"})["headers"]
+    assert both["www-authenticate"] == {"value": "Bearer a"}

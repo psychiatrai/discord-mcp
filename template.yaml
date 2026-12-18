@@ -284,6 +284,28 @@ Resources:
           return request;
         }
 
+  EdgeResponseFunction:
+    # Lambda function URLs rename a response's WWW-Authenticate header to x-amzn-remapped-www-authenticate. MCP apps
+    # read that header on the 401 to learn that the server uses OAuth and where its sign-in details are, so put it back.
+    Type: AWS::CloudFront::Function
+    Condition: HasDomain
+    Properties:
+      Name: discord-mcp-edge-response
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Restore the WWW-Authenticate header for MCP clients
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var response = event.response;
+          var remapped = response.headers['x-amzn-remapped-www-authenticate'];
+          if (remapped && !response.headers['www-authenticate']) {
+            response.headers['www-authenticate'] = remapped;
+            delete response.headers['x-amzn-remapped-www-authenticate'];
+          }
+          return response;
+        }
+
   Distribution:
     Type: AWS::CloudFront::Distribution
     Condition: HasDomain
@@ -325,6 +347,7 @@ Resources:
           ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03  # Managed-SecurityHeadersPolicy
           FunctionAssociations:
             - { EventType: viewer-request, FunctionARN: !GetAtt EdgeFunction.FunctionARN }
+            - { EventType: viewer-response, FunctionARN: !GetAtt EdgeResponseFunction.FunctionARN }
         CacheBehaviors:
           - !If
             - HasAdminPage

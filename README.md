@@ -200,6 +200,8 @@ To use your own host name, such as `connectors.example.com`, deploy in us-east-1
 
 CloudFront then passes on only the connector's own paths and cookies, so cookies from other sites on your domain never
 reach it. It keeps no access logs and caches only the two public discovery documents, for an hour.
+It also restores the `WWW-Authenticate` header that Lambda function URLs rename, so Claude and ChatGPT detect the
+sign-in method by themselves. Without a custom domain, choose **OAuth** by hand when you add the connector.
 
 ### 5. Add it to Claude or ChatGPT
 

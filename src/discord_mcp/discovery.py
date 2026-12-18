@@ -13,16 +13,18 @@ import json
 from typing import Any
 from urllib.parse import urlsplit
 
+from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from discord_mcp.config import HOSTED_HOST, url_path
 
 VERSION = "0.2.0"  # keep in step with pyproject.toml and server.json
 NAME = "io.github.psychiatrai/discord-mcp"  # our hosted copy's name in the MCP Registry
-TITLE = "Discord connector (unofficial, by psychiatrai)"
-SELF_HOSTED_TITLE = "Discord connector (unofficial)"
+TITLE = "Unofficial Discord MCP (by psychiatrai)"
+SELF_HOSTED_TITLE = "Unofficial Discord MCP"
 # A card's description is at most 100 characters.
 DESCRIPTION = "Read Discord channels you can see, and post where admins allow it. Sign in with Discord."
 REPOSITORY = "https://github.com/psychiatrai/discord-mcp"
@@ -103,3 +105,51 @@ def register(mcp: Any, base_url: str) -> None:
 def catalog_route(base_url: str) -> Route:
     """The catalog at the top of the host, for a server served under a path such as /discord."""
     return Route(CATALOG_PATH, catalog_page(base_url), methods=["GET", "OPTIONS"])
+
+
+RESOURCE_NAME = "Unofficial Discord MCP"
+PROTECTED_RESOURCE_PREFIX = "/.well-known/oauth-protected-resource"
+
+
+class ResourceName:
+    """Adds a human-readable `resource_name` (RFC 9728) to the protected-resource metadata, which FastMCP's
+    OAuth proxy leaves out. Apps that read it can suggest that name for the connector's name instead of
+    guessing one from the host name."""
+
+    def __init__(self, app: ASGIApp, name: str = RESOURCE_NAME) -> None:
+        self._app = app
+        self._name = name
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not scope["path"].startswith(PROTECTED_RESOURCE_PREFIX):
+            await self._app(scope, receive, send)
+            return
+        start: Message | None = None
+        body = bytearray()
+
+        async def named(message: Message) -> None:
+            nonlocal start
+            if message["type"] == "http.response.start":
+                start = message
+                return
+            if message["type"] != "http.response.body" or start is None:
+                await send(message)
+                return
+            body.extend(message.get("body", b""))
+            if message.get("more_body"):
+                return
+            out = bytes(body)
+            headers = MutableHeaders(raw=list(start["headers"]))
+            if start["status"] == 200 and headers.get("content-type", "").startswith("application/json"):
+                try:
+                    document = json.loads(out)
+                except ValueError:
+                    document = None
+                if isinstance(document, dict) and "resource_name" not in document:
+                    document["resource_name"] = self._name
+                    out = json.dumps(document, separators=(",", ":")).encode()
+                    headers["content-length"] = str(len(out))
+            await send({**start, "headers": headers.raw})
+            await send({"type": "http.response.body", "body": out})
+
+        await self._app(scope, receive, named)

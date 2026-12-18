@@ -1,4 +1,4 @@
-# Discord connector for Claude and ChatGPT (unofficial)
+# Unofficial Discord MCP (by psychiatrai)
 
 An independent, open-source developer tool run by psychiatrai. It is not part of the psychiatrai mental-health
 platform or any clinic on it, and has no access to their systems or patient records. It isn't meant for health
@@ -7,7 +7,8 @@ information. Not affiliated with Discord, Anthropic or OpenAI.
 An unofficial [MCP](https://modelcontextprotocol.io) server that lets Claude, ChatGPT or another MCP client read your Discord server's channels
 when you ask it to, and post messages where your server admins allow it. Use it two ways:
 
-- **Hosted:** add our URL to Claude or ChatGPT and invite our bot. Nothing to run. *(Coming soon: link and bot invite.)*
+- **Hosted:** add `https://connectors.psychiatr.ai/discord/mcp` to Claude or ChatGPT and invite our bot. Nothing to
+  run. See [Use the hosted version](#use-the-hosted-version).
 - **Self-hosted:** run your own copy on AWS with your own bot. Same code, about 20 minutes to set up.
 
 ## How it keeps your server safe
@@ -74,15 +75,22 @@ plan, turn off "Help improve Claude" in Claude's privacy settings, or "Improve t
 
 The hosted version is for people aged 18 or over, in servers we have approved.
 
-1. **Request access** (server admin): open `BASE_URL/request-access` *(link coming soon)* and sign in with
-   Discord. We check with Discord that you own the server or have **Manage Server** or **Administrator**
-   there, and list only those servers. Pick one and tick the three declarations: it isn't age-restricted
-   and the bot won't see adult content, gore, gambling or regulated goods,
-   it isn't aimed at children, and the bot won't be let into channels with health or other sensitive
-   information (see the [terms](docs/TERMS.md)). We approve requests by hand; open the page again to see the
-   status. Until we approve it, a server gets nothing, even if the bot was added. If the bot is added and the
-   server isn't approved within 7 days, the bot leaves; add it again once it's approved.
-2. **Invite the bot** (server admin): open the invite link *(coming soon)*. It asks for no permissions.
+| What | Link |
+| - | - |
+| Connector URL (add this to Claude or ChatGPT) | `https://connectors.psychiatr.ai/discord/mcp` |
+| Request access for a server | <https://connectors.psychiatr.ai/discord/request-access> |
+| Invite the bot | <https://discord.com/oauth2/authorize?client_id=1582784273948221603&scope=bot&permissions=0> |
+
+1. **Request access** (server admin): open the [Request access](https://connectors.psychiatr.ai/discord/request-access)
+   page and sign in with Discord. We check with Discord that you own the server or have **Manage Server** or
+   **Administrator** there, and list only those servers. Pick one and tick the three declarations: it isn't
+   age-restricted and the bot won't see adult content, gore, gambling or regulated goods, it isn't aimed at children,
+   and the bot won't be let into channels with health or other sensitive information (see the [terms](docs/TERMS.md)).
+   We approve requests by hand; open the page again to see the status. Until we approve it, a server gets nothing,
+   even if the bot was added. If the bot is added and the server isn't approved within 7 days, the bot leaves; add it
+   again once it's approved.
+2. **Invite the bot** (server admin): open the [invite link](https://discord.com/oauth2/authorize?client_id=1582784273948221603&scope=bot&permissions=0)
+   and pick your server. It asks for no permissions.
 3. **Pick channels** (server admin): the bot starts with what **@everyone** can do, so it can already read every
    channel that's open to everyone. For each channel or category, open **Edit Channel > Permissions** and add the bot:
    - To keep the bot out, deny **View Channel**. Do this straight after inviting it, for anything with health, adult
@@ -90,15 +98,42 @@ The hosted version is for people aged 18 or over, in servers we have approved.
    - To let it into a private channel, allow **View Channel** and **Read Message History**.
    - To let people post there through the connector, allow **Send Messages** (and **Send Messages in Threads**). Posting
      stays off until you do, even if @everyone can send messages.
-4. **Add the connector** with the server URL:
-   - Claude Team or Enterprise: an Owner goes to **Organization settings > Connectors > Add > Custom > Web**,
-     enters the URL, and chooses **Use Claude's published identity**.
-   - Claude Free, Pro or Max: **Customize > Connectors > Add custom connector**, same URL.
-   - ChatGPT: open [chatgpt.com/plugins](https://chatgpt.com/plugins), click **+**, choose **Add custom MCP server**,
-     enter the URL, set authentication to **OAuth**, then install it. Your plan or workspace must allow custom MCP servers.
-   - Other MCP apps can find it from the host name: see [Discovery](#discovery).
-5. **Connect:** each person clicks **Connect** and signs in with Discord. The sign-in asks for your
-   username and your list of servers, nothing else.
+4. **Add the connector** (see below), then each person **connects** and signs in with Discord. The sign-in asks
+   for your username and your list of servers, nothing else.
+
+### Add it to Claude
+
+- **Free, Pro or Max:** open [Customize > Connectors](https://claude.ai/customize/connectors), click **+ Add**, then
+  **Add custom connector**. Enter the connector URL and click **Continue**. Claude fills in the name
+  (**Unofficial Discord MCP**) and picks **OAuth** with **Claude's OAuth client (CIMD)**. Click **Add**, then
+  **Connect**.
+- **Team or Enterprise:** an Owner opens [Organization settings > Connectors](https://claude.ai/admin-settings/connectors),
+  clicks **Add**, hovers over **Custom** and picks **Web**, then continues as above. Each member then clicks
+  **Connect** on their own [connectors page](https://claude.ai/customize/connectors).
+- In a chat, turn it on with **+ > Connectors**. Claude asks before each post unless you chose **Allow always**.
+
+### Add it to ChatGPT
+
+Custom MCP servers work on chatgpt.com in a browser, not in the phone apps. On Business (formerly Team), Enterprise
+and Edu, only workspace owners and admins can add them. Pro accounts get the reading tools only.
+
+- **Business, Enterprise or Edu (admin):** open the [Admin console](https://admin.openai.com), pick the workspace and
+  open **Plugins > Add > Create MCP plugin**. If the form shows **Enable developer mode to create a custom MCP
+  plugin**, click **Enable developer mode** first, or **Create** stays disabled. Set the name to
+  **Unofficial Discord MCP**, the server URL to the connector URL and authentication to **OAuth**. Leave
+  **Advanced authentication settings** as they are: ChatGPT reads them from the server and uses **Client Identifier
+  Metadata Document (CIMD)**. Tick **I understand and want to continue**, click **Create**, then make it
+  **Available for installation** under **Plugins**.
+- **Your own account:** open [chatgpt.com/plugins](https://chatgpt.com/plugins), click **+**, then
+  **Add custom MCP server**, with the same name, URL and **OAuth**. Tick the risk box, click **Create as a plugin**,
+  then install it.
+- Each person signs in with Discord when they install it. In a chat, type **@** and pick the plugin. ChatGPT keeps a
+  copy of the tool list, so after an update an admin presses **Refresh** and publishes again.
+
+### Other MCP apps
+
+Any MCP client that supports OAuth can use the connector URL. Apps that look servers up by host name can find it
+too: see [Discovery](#discovery).
 
 ## Discovery
 
@@ -200,6 +235,12 @@ To use your own host name, such as `connectors.example.com`, deploy in us-east-1
 
 CloudFront then passes on only the connector's own paths and cookies, so cookies from other sites on your domain never
 reach it. It keeps no access logs and caches only the two public discovery documents, for an hour.
+An AWS WAF firewall limits each IP address to 100 loads of the sign-in, consent, Request access and operator pages and
+20 app registrations in 5 minutes, and blocks addresses on AWS's bad-reputation list there. The MCP endpoint isn't
+limited by address, because Claude and ChatGPT reach it from shared servers. CloudFront also sends a secret header
+(made by AWS, in its own secret) that both functions check, so nobody can skip the firewall by calling the function
+URLs directly. On pay-as-you-go pricing the firewall costs about $8 a month plus $0.60 per million requests; subscribe
+the distribution to CloudFront's free flat-rate plan in the CloudFront console to pay nothing for it.
 A small Lambda@Edge function also restores the `WWW-Authenticate` header that Lambda function URLs rename, so Claude
 and ChatGPT detect the sign-in method by themselves. It runs only for `/discord/mcp`, has no permissions and writes no
 logs, and costs about $0.60 per million calls. Without a custom domain, choose **OAuth** by hand when you add the
@@ -208,8 +249,8 @@ stack fails on it, wait and delete the stack again.
 
 ### 5. Add it to Claude or ChatGPT
 
-Follow "Use the hosted version", steps 4 and 5, with `<FunctionUrl>/mcp` as the URL, or the `ConnectorUrl` output if
-you set `CustomDomain`.
+Follow [Add it to Claude](#add-it-to-claude) or [Add it to ChatGPT](#add-it-to-chatgpt) with `<FunctionUrl>/mcp` as
+the URL, or the `ConnectorUrl` output if you set `CustomDomain`.
 
 The DynamoDB table is kept if you delete the stack, so sign-ins and approvals aren't lost by accident. To
 deploy the stack again afterwards, first delete the `discord-mcp-oauth` table or import it into the new stack.
@@ -272,8 +313,8 @@ Calls to servers you haven't approved, or that are age-restricted, count in the 
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt
 pip install --no-deps -e .
-pip install pytest pytest-asyncio mypy "boto3-stubs[secretsmanager]"
-pytest -q && mypy src
+pip install pytest pytest-asyncio mypy "boto3-stubs[secretsmanager]" cfn-lint
+pytest -q && mypy src && cfn-lint template.yaml
 ```
 
 `requirements.txt` pins the exact versions that are tested and deployed. To update it, run

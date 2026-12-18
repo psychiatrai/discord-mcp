@@ -284,4 +284,6 @@ def create_app() -> Any:
     app = mcp.http_app(
         path="/mcp", stateless_http=True, json_response=True, middleware=[Middleware(AboutNote, text=about)]
     )
-    return discovery.ResourceName(mount(app, auth, config.BASE_URL))
+    from discord_mcp import origin
+
+    return origin.protect(discovery.ResourceName(mount(app, auth, config.BASE_URL)), app_secrets.load_origin_secret())

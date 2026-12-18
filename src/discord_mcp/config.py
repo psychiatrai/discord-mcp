@@ -64,6 +64,8 @@ USAGE_LOG_GROUP: str = os.environ.get("DISCORD_MCP_USAGE_LOG_GROUP", "")
 SECRET_ID: str = os.environ.get("DISCORD_MCP_SECRET_ID", "discord-mcp")
 # The operator page's own signing key, in a secret the public server can't read.
 ADMIN_KEY_SECRET_ID: str = os.environ.get("DISCORD_MCP_ADMIN_KEY_SECRET_ID", "")
+# Secret holding the header value CloudFront adds (origin.py). Empty when there is no CloudFront in front.
+ORIGIN_SECRET_ID: str = os.environ.get("DISCORD_MCP_ORIGIN_SECRET_ID", "")
 
 # Read limits. MAX_RESULT_CHARS keeps each result well under Claude's ~150k character cap.
 MAX_MESSAGES_PER_CALL = 100

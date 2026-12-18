@@ -358,9 +358,9 @@ def build(admin: Admin, about: str = SELF_HOSTED_ABOUT) -> Starlette:
     )
 
 
-def create_app() -> Starlette:
+def create_app() -> Any:
     """ASGI app for the admin function (uvicorn behind the AWS Lambda Web Adapter)."""
-    from discord_mcp import app_secrets, config
+    from discord_mcp import app_secrets, config, origin
 
     logging.basicConfig(level=logging.INFO)
     for name in ("httpx", "httpcore", "uvicorn"):
@@ -368,7 +368,7 @@ def create_app() -> Starlette:
     if not (config.DISCORD_CLIENT_ID and config.ADMIN_BASE_URL and config.OPERATOR_USER_IDS):
         raise RuntimeError("DISCORD_CLIENT_ID, DISCORD_MCP_ADMIN_BASE_URL and DISCORD_MCP_OPERATOR_USER_IDS must be set")
     secret = app_secrets.load_or_env()
-    return build(
+    return origin.protect(build(
         Admin(
             client_id=config.DISCORD_CLIENT_ID,
             client_secret=secret.client_secret,
@@ -379,4 +379,4 @@ def create_app() -> Starlette:
             usage=UsageReport(config.USAGE_LOG_GROUP, config.AWS_REGION) if config.USAGE_LOG_GROUP else None,
         ),
         about=config.about(config.ADMIN_BASE_URL),
-    )
+    ), app_secrets.load_origin_secret())

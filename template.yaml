@@ -88,6 +88,15 @@ Resources:
       SSESpecification: { SSEEnabled: true }
       PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: false }
 
+  # CloudFront sends this value in a header with every request, and both functions refuse requests without it
+  # (origin.py). Their own function URLs are public, so otherwise anyone could skip CloudFront and its firewall.
+  OriginSecret:
+    Type: AWS::SecretsManager::Secret
+    Condition: HasDomain
+    Properties:
+      Description: Header value that proves a request came through the Discord connector's CloudFront
+      GenerateSecretString: { PasswordLength: 64, ExcludePunctuation: true }
+
   LogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -120,6 +129,7 @@ Resources:
           DISCORD_MCP_ALLOWED_GUILD_IDS: !Ref AllowedGuildIds
           DISCORD_MCP_TABLE: !Ref OAuthTable
           DISCORD_MCP_SECRET_ID: discord-mcp
+          DISCORD_MCP_ORIGIN_SECRET_ID: !If [HasDomain, !Ref OriginSecret, ""]
           DISCORD_MCP_REQUESTS_TOPIC_ARN: !Ref AccessRequestsTopic
           DISCORD_MCP_ADMIN_BASE_URL: !If  # link in the email notice
             - HasAdminPage
@@ -142,7 +152,9 @@ Resources:
         - Statement:
             - Effect: Allow
               Action: secretsmanager:GetSecretValue
-              Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:discord-mcp-??????
+              Resource:
+                - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:discord-mcp-??????
+                - !If [HasDomain, !Ref OriginSecret, !Ref AWS::NoValue]
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
@@ -213,6 +225,7 @@ Resources:
           DISCORD_MCP_TABLE: !Ref OAuthTable
           DISCORD_MCP_SECRET_ID: discord-mcp
           DISCORD_MCP_ADMIN_KEY_SECRET_ID: !Ref AdminSessionKey
+          DISCORD_MCP_ORIGIN_SECRET_ID: !If [HasDomain, !Ref OriginSecret, ""]
           DISCORD_MCP_USAGE_LOG_GROUP: !Ref LogGroup
           PYTHONPATH: /var/task
       FunctionUrlConfig:
@@ -224,6 +237,7 @@ Resources:
               Resource:
                 - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:discord-mcp-??????
                 - !Ref AdminSessionKey
+                - !If [HasDomain, !Ref OriginSecret, !Ref AWS::NoValue]
             - Effect: Allow
               Action: dynamodb:Query
               Resource: !GetAtt OAuthTable.Arn
@@ -336,6 +350,114 @@ Resources:
             Principal: { Service: [lambda.amazonaws.com, edgelambda.amazonaws.com] }
             Action: sts:AssumeRole
 
+  # A firewall in front of the pages people open in a browser. Each address may load the sign-in, consent, Request
+  # access and operator pages 100 times in 5 minutes and register 20 apps; known bad addresses are blocked there.
+  # The MCP endpoint and the token exchange aren't limited by address: every Claude or ChatGPT user reaches them from
+  # the same few company servers. Signed-in people have their own limits in the app. No request samples are kept,
+  # because URLs on these pages can hold one-time sign-in codes. On CloudFront's free flat-rate plan this costs nothing.
+  Firewall:
+    Type: AWS::WAFv2::WebACL
+    Condition: HasDomain
+    Properties:
+      Name: discord-mcp
+      Scope: CLOUDFRONT
+      DefaultAction: { Allow: {} }
+      VisibilityConfig: { CloudWatchMetricsEnabled: true, MetricName: discord-mcp, SampledRequestsEnabled: false }
+      Rules:
+        - Name: known-bad-addresses
+          Priority: 0
+          OverrideAction: { None: {} }
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesAmazonIpReputationList
+              ScopeDownStatement:
+                OrStatement:
+                  Statements:
+                      - ByteMatchStatement:
+                          FieldToMatch: { UriPath: {} }
+                          PositionalConstraint: STARTS_WITH
+                          SearchString: /discord/authorize
+                          TextTransformations: [{ Priority: 0, Type: LOWERCASE }]
+                      - ByteMatchStatement:
+                          FieldToMatch: { UriPath: {} }
+                          PositionalConstraint: STARTS_WITH
+                          SearchString: /discord/consent
+                          TextTransformations: [{ Priority: 0, Type: LOWERCASE }]
+                      - ByteMatchStatement:
+                          FieldToMatch: { UriPath: {} }
+                          PositionalConstraint: STARTS_WITH
+                          SearchString: /discord/auth/callback
+                          TextTransformations: [{ Priority: 0, Type: LOWERCASE }]
+                      - ByteMatchStatement:
+                          FieldToMatch: { UriPath: {} }
+                          PositionalConstraint: STARTS_WITH
+                          SearchString: /discord/request-access
+                          TextTransformations: [{ Priority: 0, Type: LOWERCASE }]
+                      - ByteMatchStatement:
+                          FieldToMatch: { UriPath: {} }
+                          PositionalConstraint: STARTS_WITH
+                          SearchString: /discord/admin
+                          TextTransformations: [{ Priority: 0, Type: LOWERCASE }]
+                      - ByteMatchStatement:
+                          FieldToMatch: { UriPath: {} }
+                          PositionalConstraint: STARTS_WITH
+                          SearchString: /discord/register
+                          TextTransformations: [{ Priority: 0, Type: LOWERCASE }]
+          VisibilityConfig: { CloudWatchMetricsEnabled: true, MetricName: known-bad-addresses, SampledRequestsEnabled: false }
+        - Name: browser-pages-per-address
+          Priority: 1
+          Action: { Block: {} }
+          Statement:
+            RateBasedStatement:
+              Limit: 100
+              EvaluationWindowSec: 300
+              AggregateKeyType: IP
+              ScopeDownStatement:
+                OrStatement:
+                  Statements:
+                      - ByteMatchStatement:
+                          FieldToMatch: { UriPath: {} }
+                          PositionalConstraint: STARTS_WITH
+                          SearchString: /discord/authorize
+                          TextTransformations: [{ Priority: 0, Type: LOWERCASE }]
+                      - ByteMatchStatement:
+                          FieldToMatch: { UriPath: {} }
+                          PositionalConstraint: STARTS_WITH
+                          SearchString: /discord/consent
+                          TextTransformations: [{ Priority: 0, Type: LOWERCASE }]
+                      - ByteMatchStatement:
+                          FieldToMatch: { UriPath: {} }
+                          PositionalConstraint: STARTS_WITH
+                          SearchString: /discord/auth/callback
+                          TextTransformations: [{ Priority: 0, Type: LOWERCASE }]
+                      - ByteMatchStatement:
+                          FieldToMatch: { UriPath: {} }
+                          PositionalConstraint: STARTS_WITH
+                          SearchString: /discord/request-access
+                          TextTransformations: [{ Priority: 0, Type: LOWERCASE }]
+                      - ByteMatchStatement:
+                          FieldToMatch: { UriPath: {} }
+                          PositionalConstraint: STARTS_WITH
+                          SearchString: /discord/admin
+                          TextTransformations: [{ Priority: 0, Type: LOWERCASE }]
+          VisibilityConfig: { CloudWatchMetricsEnabled: true, MetricName: browser-pages-per-address, SampledRequestsEnabled: false }
+        - Name: app-registrations-per-address
+          Priority: 2
+          Action: { Block: {} }
+          Statement:
+            RateBasedStatement:
+              Limit: 20
+              EvaluationWindowSec: 300
+              AggregateKeyType: IP
+              ScopeDownStatement:
+                ByteMatchStatement:
+                  FieldToMatch: { UriPath: {} }
+                  PositionalConstraint: STARTS_WITH
+                  SearchString: /discord/register
+                  TextTransformations: [{ Priority: 0, Type: LOWERCASE }]
+          VisibilityConfig: { CloudWatchMetricsEnabled: true, MetricName: app-registrations-per-address, SampledRequestsEnabled: false }
+
   Distribution:
     Type: AWS::CloudFront::Distribution
     Condition: HasDomain
@@ -347,6 +469,7 @@ Resources:
         Comment: Discord connector for Claude and ChatGPT
         Aliases: [!Ref CustomDomain]
         HttpVersion: http2and3
+        WebACLId: !GetAtt Firewall.Arn
         IPV6Enabled: true
         ViewerCertificate:
           AcmCertificateArn: !Ref CertificateArn
@@ -359,6 +482,8 @@ Resources:
               OriginProtocolPolicy: https-only
               OriginSSLProtocols: [TLSv1.2]
               OriginReadTimeout: 60
+            OriginCustomHeaders:
+              - { HeaderName: x-origin-verify, HeaderValue: !Sub "{{resolve:secretsmanager:${OriginSecret}:SecretString}}" }
           - !If
             - HasAdminPage
             - Id: operator-page
@@ -367,6 +492,8 @@ Resources:
                 OriginProtocolPolicy: https-only
                 OriginSSLProtocols: [TLSv1.2]
                 OriginReadTimeout: 60
+              OriginCustomHeaders:
+                - { HeaderName: x-origin-verify, HeaderValue: !Sub "{{resolve:secretsmanager:${OriginSecret}:SecretString}}" }
             - !Ref AWS::NoValue
         DefaultCacheBehavior:
           TargetOriginId: server

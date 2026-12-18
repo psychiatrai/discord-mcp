@@ -1,6 +1,6 @@
 # Terms of use: hosted Discord connector for Claude and ChatGPT
 
-*Draft. Effective date: [date]. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
+*Effective date: 19 December 2026. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
 
 An independent, open-source developer tool run by psychiatrai. It is not part of the psychiatrai mental-health
 platform or any clinic on it, and has no access to their systems or patient records. It isn't meant for health

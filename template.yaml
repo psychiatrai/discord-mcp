@@ -103,7 +103,7 @@ Resources:
       Handler: run.sh
       Runtime: python3.13
       Architectures: [arm64]
-      MemorySize: 512
+      MemorySize: 1024  # more memory also means more CPU, so a cold start is quicker
       Timeout: 60
       # No reserved concurrency: new accounts can't reserve any (AWS keeps 100 unreserved and a new
       # account's total may be just 10). Signed-in people have read and post limits. The sign-in and
@@ -128,6 +128,16 @@ Resources:
           PYTHONPATH: /var/task
       FunctionUrlConfig:
         AuthType: NONE  # OAuth is enforced by the app; every MCP call needs a valid token
+      Events:
+        # Lambda stops an idle copy after a few minutes, and starting a new one takes seconds. MCP apps check a
+        # connector's sign-in method with a single quick request when it is added, and give up before a cold start
+        # finishes. So nudge one copy every 4 minutes. The Lambda Web Adapter passes the event to /events, which
+        # the app answers with a 404 without touching Discord, the table or any secret. About 11,000 calls a month.
+        KeepWarm:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(4 minutes)
+            Input: '{"keep_warm": true}'
       Policies:
         - Statement:
             - Effect: Allow

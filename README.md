@@ -215,7 +215,9 @@ The DynamoDB table is kept if you delete the stack, so sign-ins and approvals ar
 deploy the stack again afterwards, first delete the `discord-mcp-oauth` table or import it into the new stack.
 
 It runs on Lambda, DynamoDB on demand and one secret (two with the operator page), so a small team's cost is about
-$0.40 a month for each secret plus a few cents.
+$0.40 a month for each secret plus a few cents. A schedule wakes the server every 4 minutes (about 11,000 calls a
+month, within Lambda's free tier), because Claude and ChatGPT give up checking a new connector's sign-in if the first
+answer waits for a cold start.
 
 ### Approve servers and block people
 

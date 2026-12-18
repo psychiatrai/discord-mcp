@@ -32,9 +32,9 @@ HOSTED_HOST = "connectors.psychiatr.ai"
 HOSTED_ABOUT = (
     "An independent, open-source developer tool run by psychiatrai. It is not part of the psychiatrai "
     "mental-health platform or any clinic on it, and has no access to their systems or patient records. "
-    "It isn't meant for health information. Not affiliated with Discord or Anthropic."
+    "It isn't meant for health information. Not affiliated with Discord, Anthropic or OpenAI."
 )
-SELF_HOSTED_ABOUT = "An independent, open-source developer tool. Not affiliated with Discord or Anthropic."
+SELF_HOSTED_ABOUT = "An independent, open-source developer tool. Not affiliated with Discord, Anthropic or OpenAI."
 
 
 def about(public_url: str) -> str:

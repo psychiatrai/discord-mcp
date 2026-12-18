@@ -1,7 +1,7 @@
 [project]
 name = "discord-mcp"
-version = "0.1.0"
-description = "Discord MCP server for claude.ai custom connectors: read, plus opt-in posting"
+version = "0.2.0"
+description = "Discord MCP server for Claude, ChatGPT and other MCP clients: read, plus opt-in posting"
 requires-python = ">=3.12"
 dependencies = [
     "fastmcp>=4.2,<5",

@@ -1,7 +1,7 @@
-"""Discord MCP server for Claude custom connectors: read, plus opt-in posting.
+"""Discord MCP server for Claude, ChatGPT and other MCP clients: read, plus opt-in posting.
 
 Sign-in: Discord OAuth (identify + guilds scopes) through FastMCP's OAuth proxy, which
-gives Claude a Client ID Metadata Document / Dynamic Client Registration flow.
+gives MCP clients a Client ID Metadata Document / Dynamic Client Registration flow.
 Access to each channel follows the person's own Discord permissions (see reader.py).
 Logs carry IDs and counts only, never message content or search terms.
 """
@@ -25,7 +25,7 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.routing import Mount
 
-from discord_mcp import config, usage
+from discord_mcp import config, discovery, usage
 from discord_mcp.about import AboutNote
 from discord_mcp.config import url_path
 from discord_mcp.discord_api import DiscordError
@@ -41,6 +41,16 @@ ChannelId = Annotated[str, Field(description="Channel or public thread ID")]
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
 # Posting is visible to others and can't be undone from here, so Claude asks before each call.
 POSTS = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True)
+
+# Where MCP clients may send people back to after signing in with Discord.
+CLIENT_REDIRECTS = [
+    "https://claude.ai/api/mcp/auth_callback",
+    # ChatGPT: the fixed address, or one per connection (developers.openai.com/apps-sdk/build/auth).
+    "https://chatgpt.com/connector_platform_oauth_redirect",
+    "https://chatgpt.com/connector/oauth/*",
+    "http://localhost:*",  # desktop and command-line clients
+    "http://127.0.0.1:*",
+]
 
 INSTRUCTIONS = (
     "Access to Discord servers where both you and this connector's bot are members. "
@@ -76,7 +86,7 @@ def build(
     # it open, and on Lambda each one fills a slot until the 60-second timeout. Read when FastMCP is created.
     fastmcp.settings.enable_subscriptions_listen = False
     mcp = FastMCP(
-        "Claude connector for Discord (unofficial, by psychiatrai)",
+        discovery.TITLE,
         instructions=f"{INSTRUCTIONS}\n\nAbout this connector: {about}",
         description=about,
         auth=auth,
@@ -108,19 +118,19 @@ def build(
             except Exception:  # counting must never break a call
                 log.warning("usage record failed tool=%s", tool)
 
-    @mcp.tool(annotations=READ_ONLY)
+    @mcp.tool(title="List servers", annotations=READ_ONLY)
     async def list_servers() -> list[dict[str, Any]]:
         """List the Discord servers you can read through this connector."""
         return await guarded("list_servers", lambda c: reader.list_servers(c))
 
-    @mcp.tool(annotations=READ_ONLY)
+    @mcp.tool(title="List channels", annotations=READ_ONLY)
     async def list_channels(
         server_id: Annotated[str, Field(description="Server ID from list_servers")],
     ) -> list[dict[str, Any]]:
         """List channels in a server that both you and the bot can read."""
         return await guarded("list_channels", lambda c: reader.list_channels(server_id, c))
 
-    @mcp.tool(annotations=READ_ONLY)
+    @mcp.tool(title="List threads", annotations=READ_ONLY)
     async def list_threads(
         channel_id: Annotated[str, Field(description="Channel ID from list_channels")],
         include_archived: Annotated[bool, Field(description="Also list archived public threads")] = False,
@@ -128,7 +138,7 @@ def build(
         """List public threads (or forum posts) under a channel."""
         return await guarded("list_threads", lambda c: reader.list_threads(channel_id, c, include_archived))
 
-    @mcp.tool(annotations=READ_ONLY)
+    @mcp.tool(title="Read messages", annotations=READ_ONLY)
     async def read_messages(
         channel_id: ChannelId,
         limit: Annotated[int, Field(ge=1, le=100, description="How many messages")] = 50,
@@ -143,7 +153,7 @@ def build(
         """
         return await guarded("read_messages", lambda c: reader.read_messages(channel_id, c, limit, before, after))
 
-    @mcp.tool(annotations=READ_ONLY)
+    @mcp.tool(title="Get a message", annotations=READ_ONLY)
     async def get_message(
         channel_id: ChannelId,
         message_id: Annotated[str, Field(description="Message ID")],
@@ -151,7 +161,7 @@ def build(
         """Fetch one message, for example the one a reply points to."""
         return await guarded("get_message", lambda c: reader.get_message(channel_id, message_id, c))
 
-    @mcp.tool(annotations=READ_ONLY)
+    @mcp.tool(title="Search recent messages", annotations=READ_ONLY)
     async def search_recent(
         channel_id: ChannelId,
         query: Annotated[str, Field(min_length=1, max_length=200, description="Text to look for")],
@@ -163,13 +173,13 @@ def build(
         """
         return await guarded("search_recent", lambda c: reader.search_recent(channel_id, query, c, scan))
 
-    @mcp.tool(annotations=POSTS)
+    @mcp.tool(title="Post a message", annotations=POSTS)
     async def post_message(
         channel_id: Annotated[str, Field(description="Channel or public thread to post in")],
         text: Annotated[str, Field(min_length=1, max_length=1900, description="The message, in Discord markdown")],
         reply_to: Annotated[str | None, Field(description="Optional message ID to reply to")] = None,
     ) -> dict[str, Any]:
-        """Post a message as the bot, marked as posted via Claude for you. Mentions don't ping anyone.
+        """Post a message as the bot, marked as posted via an AI assistant for you. Mentions don't ping anyone.
 
         Only use this when the user asked you to post this message.
         """
@@ -180,11 +190,12 @@ def build(
 
 def mount(app: StarletteWithLifespan, auth: AuthProvider, base_url: str) -> Starlette:
     """Serve the app under base_url's path, if it has one. The sign-in discovery documents stay at the
-    top of the host, with the path at the end, because that's where clients look for them (RFC 8414, RFC 9728)."""
+    top of the host, with the path at the end, because that's where clients look for them (RFC 8414, RFC 9728).
+    So does the AI catalog that points MCP apps to this server."""
     prefix = url_path(base_url)
     if not prefix:
         return app
-    routes = [*auth.get_well_known_routes("/mcp"), Mount(prefix, app=app)]
+    routes = [*auth.get_well_known_routes("/mcp"), discovery.catalog_route(base_url), Mount(prefix, app=app)]
     return Starlette(routes=routes, lifespan=app.lifespan)
 
 
@@ -221,11 +232,7 @@ def create_app() -> Any:
         # Sign-in records expire: unused registrations and sessions are dropped after 30 days.
         client_registration_ttl_seconds=RETENTION_SECONDS,
         fallback_refresh_token_expiry_seconds=RETENTION_SECONDS,
-        allowed_client_redirect_uris=[
-            "https://claude.ai/api/mcp/auth_callback",
-            "http://localhost:*",
-            "http://127.0.0.1:*",
-        ],
+        allowed_client_redirect_uris=CLIENT_REDIRECTS,
     )
     from discord_mcp.approvals import Approvals, DynamoDBApprovals, StaticApprovals
     from discord_mcp.rate_limit import DynamoDBRateLimiter, DynamoDBSlowMode
@@ -273,6 +280,7 @@ def create_app() -> Any:
                 ),
             ),
         )
+    discovery.register(mcp, config.BASE_URL)
     app = mcp.http_app(
         path="/mcp", stateless_http=True, json_response=True, middleware=[Middleware(AboutNote, text=about)]
     )

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.psychiatrai/discord-mcp",
+  "title": "Discord connector (unofficial, by psychiatrai)",
+  "description": "Read Discord channels you can see, and post where admins allow it. Sign in with Discord.",
+  "version": "0.2.0",
+  "websiteUrl": "https://github.com/psychiatrai/discord-mcp",
+  "repository": {
+    "url": "https://github.com/psychiatrai/discord-mcp",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://connectors.psychiatr.ai/discord/mcp"
+    }
+  ]
+}

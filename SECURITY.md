@@ -10,7 +10,7 @@ as Discord's Developer Terms require.
 ## What we treat as security bugs
 
 - Reading a channel, thread or server you can't see in Discord yourself
-- Posting where you or the bot aren't allowed to send messages, posting without the "Posted via Claude" line,
+- Posting where you or the bot aren't allowed to send messages, posting without the "Posted via an AI assistant" line,
   or a post that pings anyone
 - Any way to make the server edit, delete, react, send DMs or change anything else in Discord
   (the daily clean-up leaving unapproved servers is the one built-in exception)

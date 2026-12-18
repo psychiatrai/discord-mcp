@@ -1,13 +1,13 @@
-# Claude connector for Discord (unofficial)
+# Discord connector for Claude and ChatGPT (unofficial)
 
 An independent, open-source developer tool run by psychiatrai. It is not part of the psychiatrai mental-health
 platform or any clinic on it, and has no access to their systems or patient records. It isn't meant for health
-information. Not affiliated with Discord or Anthropic.
+information. Not affiliated with Discord, Anthropic or OpenAI.
 
-An unofficial [MCP](https://modelcontextprotocol.io) server that lets Claude read your Discord server's channels
+An unofficial [MCP](https://modelcontextprotocol.io) server that lets Claude, ChatGPT or another MCP client read your Discord server's channels
 when you ask it to, and post messages where your server admins allow it. Use it two ways:
 
-- **Hosted:** add our URL to Claude and invite our bot. Nothing to run. *(Coming soon: link and bot invite.)*
+- **Hosted:** add our URL to Claude or ChatGPT and invite our bot. Nothing to run. *(Coming soon: link and bot invite.)*
 - **Self-hosted:** run your own copy on AWS with your own bot. Same code, about 20 minutes to set up.
 
 ## How it keeps your server safe
@@ -17,11 +17,11 @@ when you ask it to, and post messages where your server admins allow it. Use it 
   given the bot itself **Send Messages**. What @everyone may do doesn't count. There's no code that edits, deletes, reacts, sends DMs or changes settings. The only other
   thing the bot does by itself is leave servers that weren't approved within 7 days.
 - **Posting is clearly labelled and can't ping.** Posts come from the bot and end with
-  "Posted via Claude for @you". @everyone, @here, role and user mentions never notify anyone.
-  A post that contains its own "Posted via Claude" line, or one disguised in the common ways, is refused.
+  "Posted via an AI assistant for @you". @everyone, @here, role and user mentions never notify anyone.
+  A post with any line that starts "Posted via", even disguised in the common ways, is refused, so nobody can fake that line.
   Each person can make at most 10 posts and 60 read requests in each clock minute.
-  Claude asks you before each post, unless you have set this tool to always allow. Keep that approval on:
-  a message Claude reads could try to trick it into posting.
+  Claude and ChatGPT ask you before each post, unless you have set this tool to always allow. Keep that approval on:
+  a message your assistant reads could try to trick it into posting.
 - **You only see (and post) what you already could.** You sign in with Discord. For every request, the server
   works out your permissions from your roles and the channel's settings in Discord, at that moment.
   A channel is readable only if both you and the bot can see it and read its history, and you can post
@@ -35,21 +35,22 @@ when you ask it to, and post messages where your server admins allow it. Use it 
 - **Server admins stay in control.** Like any member, the bot can read the channels that everyone can read. Admins can
   deny it **View Channel** anywhere, and it can't see private channels unless an admin adds it.
   Kick the bot and access stops at once.
-- **No message storage.** Messages go from Discord straight to Claude and are never written to disk.
+- **No message storage.** Messages go from Discord straight to your AI assistant and are never written to disk.
   The only stored data is sign-in records (encrypted, removed after 30 days of no use; the database
   deletes expired records within a few days) and short-lived counters of how many reads, posts
   and access requests each person made (Discord user ID and a count only), plus the IDs and names of servers that asked for
   access (unanswered requests are deleted after 90 days) or were approved, the IDs of blocked people, and slow-mode waits (Discord user ID, channel ID and end time). Logs hold IDs and counts, never message text or search terms.
 
-**You're responsible for what Claude reads on your account.** Messages you ask Claude to read go to Anthropic under your
-own Claude account. We leave out what Discord marks as age-restricted, explicit, gore or self-harm, but can't catch what
+**You're responsible for what your AI assistant reads on your account.** Messages you ask it to read go to Anthropic
+(Claude) or OpenAI (ChatGPT) under your own account there. We leave out what Discord marks as age-restricted, explicit, gore or self-harm, but can't catch what
 nobody has marked. Don't use the connector on channels with content that breaks
-[Anthropic's Usage Policy](https://www.anthropic.com/legal/aup): Anthropic can limit, suspend or close accounts it believes
-broke it. Each person sees this notice before they connect.
+[Anthropic's Usage Policy](https://www.anthropic.com/legal/aup) or
+[OpenAI's Usage Policies](https://openai.com/policies/usage-policies/): either company can limit, suspend or close accounts
+it believes broke its policy. Each person sees this notice before they connect.
 
-What Claude does with the messages it reads is covered by your Claude plan's terms.
+What your assistant does with the messages it reads is covered by your Claude or ChatGPT plan's terms.
 Discord doesn't allow its message content to be used for AI training, so if you're on a personal
-Claude plan, turn off "Help improve Claude" in Claude's privacy settings.
+plan, turn off "Help improve Claude" in Claude's privacy settings, or "Improve the model for everyone" in ChatGPT's.
 
 ## Tools
 
@@ -87,14 +88,31 @@ The hosted version is for people aged 18 or over, in servers we have approved.
    - To keep the bot out, deny **View Channel**. Do this straight after inviting it, for anything with health, adult
      or other sensitive content.
    - To let it into a private channel, allow **View Channel** and **Read Message History**.
-   - To let people post there through Claude, allow **Send Messages** (and **Send Messages in Threads**). Posting
+   - To let people post there through the connector, allow **Send Messages** (and **Send Messages in Threads**). Posting
      stays off until you do, even if @everyone can send messages.
-4. **Add the connector** in Claude:
-   - Team or Enterprise: an Owner goes to **Organization settings > Connectors > Add > Custom > Web**,
-     enters the server URL, and chooses **Use Claude's published identity**.
-   - Free, Pro or Max: **Customize > Connectors > Add custom connector**, same URL.
+4. **Add the connector** with the server URL:
+   - Claude Team or Enterprise: an Owner goes to **Organization settings > Connectors > Add > Custom > Web**,
+     enters the URL, and chooses **Use Claude's published identity**.
+   - Claude Free, Pro or Max: **Customize > Connectors > Add custom connector**, same URL.
+   - ChatGPT: open [chatgpt.com/plugins](https://chatgpt.com/plugins), click **+**, choose **Add custom MCP server**,
+     enter the URL, set authentication to **OAuth**, then install it. Your plan or workspace must allow custom MCP servers.
+   - Other MCP apps can find it from the host name: see [Discovery](#discovery).
 5. **Connect:** each person clicks **Connect** and signs in with Discord. The sign-in asks for your
    username and your list of servers, nothing else.
+
+## Discovery
+
+MCP apps can find the connector from its host name alone, following the
+[MCP Server Cards](https://modelcontextprotocol.io/seps/2127-mcp-server-cards) extension:
+
+- `https://HOST/.well-known/ai-catalog.json` lists the server and points to its card.
+- `<server URL>/server-card`, for example `https://connectors.psychiatr.ai/discord/mcp/server-card`, gives its name,
+  description and the URL to connect to.
+
+Both are public, hold no user data and set no cookies. [`server.json`](server.json) is the entry for the
+[MCP Registry](https://registry.modelcontextprotocol.io). Keep its `version` in step with `pyproject.toml` and
+`discovery.py` (a test checks this). Self-hosters don't need to change it: their own copy's catalog and card use their
+own URL.
 
 ## Self-host on AWS
 
@@ -141,7 +159,7 @@ sam deploy --template-file template.yaml --stack-name discord-mcp --capabilities
 The output shows `FunctionUrl`. Deploy again with `BaseUrl=<FunctionUrl without the trailing slash>`
 added to `--parameter-overrides`. Then, in the Discord Developer Portal under **OAuth2 > Redirects**, add both:
 
-- `BASE_URL/auth/callback` (people connecting from Claude)
+- `BASE_URL/auth/callback` (people connecting from Claude or ChatGPT)
 - `BASE_URL/request-access/callback` (admins using the Request access page)
 
 `BASE_URL` is the same value you set as `BaseUrl`.
@@ -181,9 +199,9 @@ To use your own host name, such as `connectors.example.com`, deploy in us-east-1
 4. Add the new callback URLs to the Discord redirects. Anyone already connected has to connect again with the new URL.
 
 CloudFront then passes on only the connector's own paths and cookies, so cookies from other sites on your domain never
-reach it. It caches nothing and keeps no access logs.
+reach it. It keeps no access logs and caches only the two public discovery documents, for an hour.
 
-### 5. Add it to Claude
+### 5. Add it to Claude or ChatGPT
 
 Follow "Use the hosted version", steps 4 and 5, with `<FunctionUrl>/mcp` as the URL, or the `ConnectorUrl` output if
 you set `CustomDomain`.

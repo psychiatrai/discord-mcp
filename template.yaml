@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Discord MCP server (Claude custom connector) for reading and opt-in posting. Stores no message content.
+Description: Discord MCP server (custom connector for Claude, ChatGPT and other MCP clients) for reading and opt-in posting. Stores no message content.
 
 Parameters:
   DiscordClientId:
@@ -247,9 +247,9 @@ Resources:
 
   # Optional: our own host name in front of both functions. The host may carry other connectors later, and
   # sits beside other sites on the same domain, so only this connector's paths and cookies get through.
-  # No access logs: the sign-in callback URLs hold one-time codes. Nothing is cached.
+  # No access logs: the sign-in callback URLs hold one-time codes. Only the public discovery documents are cached.
   # Both functions still check every sign-in themselves. CloudFront can't sign requests to them (origin
-  # access control), because that needs a hash of each POST body, which Claude and browsers don't send.
+  # access control), because that needs a hash of each POST body, which MCP clients and browsers don't send.
   EdgeFunction:
     Type: AWS::CloudFront::Function
     Condition: HasDomain
@@ -260,7 +260,7 @@ Resources:
         Comment: Only the connector's own paths and cookies
         Runtime: cloudfront-js-2.0
       FunctionCode: |
-        var DISCOVERY = /^\/\.well-known\/(oauth-protected-resource\/discord\/mcp|(oauth-authorization-server|openid-configuration)\/discord)$/;
+        var DISCOVERY = /^\/\.well-known\/(oauth-protected-resource\/discord\/mcp|(oauth-authorization-server|openid-configuration)\/discord|ai-catalog\.json)$/;
 
         // No real path has these. CloudFront tidies a path to choose where to send it but passes on the original,
         // so allowing them could mix up the operator page's and the public server's cookies.
@@ -292,7 +292,7 @@ Resources:
     Properties:
       DistributionConfig:
         Enabled: true
-        Comment: Claude connector for Discord
+        Comment: Discord connector for Claude and ChatGPT
         Aliases: [!Ref CustomDomain]
         HttpVersion: http2and3
         IPV6Enabled: true
@@ -338,6 +338,26 @@ Resources:
               FunctionAssociations:
                 - { EventType: viewer-request, FunctionARN: !GetAtt EdgeFunction.FunctionARN }
             - !Ref AWS::NoValue
+          # The public discovery documents (discovery.py) are the same for everyone, so the edge keeps them for an hour
+          # and they don't use up the function's limited concurrency. No cookies or headers reach the server here.
+          - PathPattern: /.well-known/ai-catalog.json
+            TargetOriginId: server
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS]
+            CachedMethods: [GET, HEAD]
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6  # Managed-CachingOptimized
+            ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+            FunctionAssociations:
+              - { EventType: viewer-request, FunctionARN: !GetAtt EdgeFunction.FunctionARN }
+          - PathPattern: /discord/mcp/server-card
+            TargetOriginId: server
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS]
+            CachedMethods: [GET, HEAD]
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+            FunctionAssociations:
+              - { EventType: viewer-request, FunctionARN: !GetAtt EdgeFunction.FunctionARN }
 
   # Once a day the bot leaves servers that weren't approved within 7 days of adding it (cleanup.py).
   # A separate function with no URL, so nobody outside can trigger it.
@@ -429,7 +449,7 @@ Outputs:
     Value: !If [HasDomain, !Sub "https://${CustomDomain}/discord/admin", !GetAtt AdminFunctionUrl.FunctionUrl]
   ConnectorUrl:
     Condition: HasDomain
-    Description: The URL to add in Claude
+    Description: The URL to add in Claude or ChatGPT
     Value: !Sub "https://${CustomDomain}/discord/mcp"
   DomainTarget:
     Condition: HasDomain

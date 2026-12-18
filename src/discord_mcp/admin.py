@@ -235,7 +235,7 @@ class Admin:
         )
         # Removing takes two steps: open the row, read what happens, then press the button.
         servers = "".join(
-            f"<li>{label(gid, name)}<details><summary>Remove</summary><p>Claude stops working there within a minute, and "
+            f"<li>{label(gid, name)}<details><summary>Remove</summary><p>The connector stops working there within a minute, and "
             "the bot leaves at the next daily clean-up if it joined over 7 days ago. To come back, they must ask again.</p>"
             + form(button("remove", "Remove this server"), gid)
             + "</details></li>"

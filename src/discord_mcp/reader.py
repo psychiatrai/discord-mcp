@@ -53,10 +53,10 @@ FLAGGED_MEDIA = 1 << 4 | 1 << 6 | 1 << 7
 
 # The ID of the server the current tool call touched, for per-server usage totals.
 current_server: ContextVar[str | None] = ContextVar("current_server", default=None)
-ATTRIBUTION = "-# Posted via Claude for"
+ATTRIBUTION = "-# Posted via an AI assistant for"
 SENDING = SEND_MESSAGES | SEND_MESSAGES_IN_THREADS
 POSTING_OFF = (
-    "Posting through Claude isn't turned on in this channel. A server admin can turn it on by giving the bot "
+    "Posting through this connector isn't turned on in this channel. A server admin can turn it on by giving the bot "
     "Send Messages (and Send Messages in Threads) there."
 )
 
@@ -88,7 +88,7 @@ def _timed_out(member: dict[str, Any]) -> bool:
     return when > datetime.now(UTC)
 
 
-# Letters from other scripts (and digits) that look like the Latin letters in "posted via claude".
+# Letters from other scripts (and digits) that look like Latin letters, as in "posted via".
 # l, I, 1 and | all count as the same letter, since many fonts draw them alike.
 _LOOKALIKES = str.maketrans(
     {
@@ -113,7 +113,8 @@ def _skeleton(text: str) -> str:
     return "".join(c for c in plain if c.isalnum())
 
 
-_ATTRIBUTION_SKELETON = _skeleton("Posted via Claude")
+# Any line starting "Posted via", so older posts' "Posted via Claude" lines and any assistant's name are covered.
+_ATTRIBUTION_SKELETON = _skeleton("Posted via")
 
 
 def _has_fake_attribution(text: str) -> bool:
@@ -556,7 +557,7 @@ class Reader:
         if _has_fake_attribution(body):
             # Refused rather than quietly edited, so the person sees exactly what gets posted.
             raise ValueError(
-                'Please remove the line that looks like "Posted via Claude for ...". The connector adds that line itself.'
+                'Please remove the line that starts like "Posted via ...". The connector adds its own line saying who asked for the post.'
             )
         # Counted before the access check on purpose, so denied attempts can't be used to probe quickly.
         try:

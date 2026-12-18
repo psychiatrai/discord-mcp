@@ -38,6 +38,7 @@ async def test_tool_annotations(mcp) -> None:
         assert a and a.read_only_hint is True and a.destructive_hint is False
     post = tools["post_message"].annotations
     assert post and post.read_only_hint is False  # so Claude asks before posting
+    assert all(t.title for t in tools.values())  # directories require a title on every tool
 
 
 async def test_signed_in_member_can_read(mcp, monkeypatch) -> None:
@@ -196,8 +197,81 @@ async def test_everything_is_served_under_the_base_url_path(monkeypatch) -> None
         error = await c.get("/discord/request-access/callback")
         assert error.status_code == 400 and 'href="/discord/request-access"' in error.text
 
-        for path in ("/", "/mcp", "/authorize", "/request-access"):
+        for path in ("/", "/mcp", "/authorize", "/request-access", "/discord/.well-known/ai-catalog.json"):
             assert (await c.get(path)).status_code == 404, path
+
+        # MCP apps find the server from the host name alone: catalog -> server card -> MCP URL.
+        catalog = await c.get("/.well-known/ai-catalog.json")
+        assert catalog.headers["content-type"].startswith("application/ai-catalog+json")
+        assert catalog.headers["access-control-allow-origin"] == "*"
+        [entry] = catalog.json()["entries"]
+        assert entry["type"] == "application/mcp-server-card+json" and entry["url"] == f"{base}/mcp/server-card"
+        card = await c.get(entry["url"], headers={"accept": "application/mcp-server-card+json"})
+        assert card.status_code == 200 and card.headers["content-type"].startswith("application/mcp-server-card+json")
+        assert card.json()["remotes"] == [{"type": "streamable-http", "url": f"{base}/mcp"}]
+        assert card.headers["cache-control"] == "public, max-age=3600"
+        again = await c.get(entry["url"], headers={"if-none-match": card.headers["etag"]})
+        assert again.status_code == 304 and again.content == b""
+        preflight = await c.options(entry["url"])
+        assert preflight.status_code == 204 and preflight.headers["access-control-allow-methods"] == "GET"
+        assert "set-cookie" not in card.headers and "set-cookie" not in catalog.headers
+
+
+async def test_discovery_at_the_top_of_a_host(monkeypatch) -> None:
+    """A self-hosted copy without a path serves the catalog itself."""
+    import httpx
+
+    base = "https://discord-mcp.example.test"
+    monkeypatch.setenv("DISCORD_MCP_SECRETS_JSON", FAKE_SECRETS)
+    monkeypatch.setattr(config, "DISCORD_CLIENT_ID", "800000000000000001")
+    monkeypatch.setattr(config, "BASE_URL", base)
+    monkeypatch.setattr(config, "ALLOWED_GUILD_IDS", frozenset({"1"}))
+    app = server.create_app()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base) as c:
+        [entry] = (await c.get("/.well-known/ai-catalog.json")).json()["entries"]
+        assert entry["url"] == f"{base}/mcp/server-card"
+        card = (await c.get("/mcp/server-card")).json()
+        assert card["remotes"][0]["url"] == f"{base}/mcp"
+        # Someone else's copy never presents itself as ours.
+        assert card["name"] == "test.example.discord-mcp/discord" and "psychiatrai" not in card["title"]
+
+
+@pytest.mark.parametrize(
+    ("uri", "allowed"),
+    [
+        ("https://claude.ai/api/mcp/auth_callback", True),
+        ("https://chatgpt.com/connector_platform_oauth_redirect", True),
+        ("https://chatgpt.com/connector/oauth/c_123abc", True),
+        ("http://localhost:33418/callback", True),
+        ("https://chatgpt.com.evil.test/connector/oauth/x", False),
+        ("https://user@chatgpt.com/connector/oauth/x", False),
+        ("https://chatgpt.com/somewhere-else", False),
+        ("https://evil.test/connector/oauth/x", False),
+        ("https://claude.ai/api/mcp/auth_callback#x", False),
+    ],
+)
+def test_sign_in_returns_only_to_known_clients(uri: str, allowed: bool) -> None:
+    from fastmcp.server.auth.redirect_validation import validate_redirect_uri
+
+    assert validate_redirect_uri(uri, server.CLIENT_REDIRECTS) is allowed
+
+
+def test_server_card_matches_the_schema_limits_and_server_json() -> None:
+    """Fields the Server Card schema limits, and the registry entry kept in step with it."""
+    import re
+    import tomllib
+    from pathlib import Path
+
+    from discord_mcp import discovery
+
+    root = Path(__file__).parent.parent
+    card = discovery.server_card("https://connectors.psychiatr.ai/discord")
+    assert re.fullmatch(r"[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+", card["name"])
+    assert 1 <= len(card["description"]) <= 100 and 1 <= len(card["title"]) <= 100
+    registry = json.loads((root / "server.json").read_text())
+    assert registry["name"] == card["name"] and registry["version"] == card["version"]
+    assert registry["remotes"] == card["remotes"] and len(registry["description"]) <= 100
+    assert tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"] == card["version"]
 
 
 async def test_production_app_settings(monkeypatch) -> None:
@@ -229,7 +303,11 @@ async def test_production_app_settings(monkeypatch) -> None:
     month = 30 * 24 * 3600
     assert auth["client_registration_ttl_seconds"] == auth["fallback_refresh_token_expiry_seconds"] == month
     assert auth["allowed_client_redirect_uris"] == [
-        "https://claude.ai/api/mcp/auth_callback", "http://localhost:*", "http://127.0.0.1:*",
+        "https://claude.ai/api/mcp/auth_callback",
+        "https://chatgpt.com/connector_platform_oauth_redirect",
+        "https://chatgpt.com/connector/oauth/*",
+        "http://localhost:*",
+        "http://127.0.0.1:*",
     ]
     assert all(seen["reader"][name] is not None for name in ("rate_limiter", "read_limiter", "slow_mode"))
     assert all(logging.getLogger(n).level >= logging.WARNING for n in ("fastmcp", "mcp", "httpx", "uvicorn"))

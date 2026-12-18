@@ -1,8 +1,8 @@
 """Says on every page who runs the connector and what it isn't part of.
 
 Added to each HTML response as it leaves the app, so it also covers the sign-in and error pages
-that FastMCP writes, and any page added later. The page where a person connects Claude also gets a notice about
-their own Claude account, right above its buttons.
+that FastMCP writes, and any page added later. The page where a person connects their AI assistant also gets a notice
+about their own Claude or ChatGPT account, right above its buttons.
 """
 
 from __future__ import annotations
@@ -17,16 +17,19 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 STYLE = "max-width:40rem;margin:2rem auto;padding:0 1rem;color:#52606d;font:14px/1.5 system-ui,sans-serif"
 
 USAGE_POLICY = "https://www.anthropic.com/legal/aup"
+OPENAI_POLICY = "https://openai.com/policies/usage-policies/"
 CONNECT_NOTICE = (
     '<div style="text-align:left;margin:1.5rem 0;padding:1rem;border:2px solid #b7791f;border-radius:8px;'
     'background:#fffbeb;color:#1f2933;font:15px/1.5 system-ui,sans-serif">'
-    "<strong>You're responsible for what Claude reads on your account.</strong>"
-    "<p style='margin:.5rem 0 0'>Messages you ask Claude to read go to Anthropic under your own Claude account. "
+    "<strong>You're responsible for what your AI assistant reads on your account.</strong>"
+    "<p style='margin:.5rem 0 0'>Messages you ask it to read go to Anthropic (Claude) or OpenAI (ChatGPT) "
+    "under your own account there. "
     "We leave out channels, servers and files that Discord marks as age-restricted, explicit, gore or self-harm, "
     "but we can't catch what nobody has marked.</p>"
     "<p style='margin:.5rem 0 0'>Don't use it on channels with content that breaks "
-    f'<a href="{USAGE_POLICY}" target="_blank" rel="noopener noreferrer" style="color:#3f4fbf">Anthropic\'s Usage Policy</a>. '
-    "Anthropic can limit, suspend or close accounts it believes broke that policy.</p></div>"
+    f'<a href="{USAGE_POLICY}" target="_blank" rel="noopener noreferrer" style="color:#3f4fbf">Anthropic\'s Usage Policy</a> or '
+    f'<a href="{OPENAI_POLICY}" target="_blank" rel="noopener noreferrer" style="color:#3f4fbf">OpenAI\'s Usage Policies</a>. '
+    "Either company can limit, suspend or close accounts it believes broke its policy.</p></div>"
 ).encode()
 CONNECT_FORM = b'<form id="consentForm"'  # FastMCP's page; a test fails if an update renames it
 

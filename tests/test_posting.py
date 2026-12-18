@@ -28,7 +28,7 @@ def reader(fake: PostingDiscord) -> Reader:
 async def test_member_posts_with_attribution(reader: Reader, fake: PostingDiscord) -> None:
     out = await reader.post_message(ENG, "  Deploy done  ", member)
     assert out == {"id": "510000000000000001", "channel_id": ENG}
-    assert fake.sent[0]["content"] == f"Deploy done\n-# Posted via Claude for <@{MEMBER}>"
+    assert fake.sent[0]["content"] == f"Deploy done\n-# Posted via an AI assistant for <@{MEMBER}>"
 
 
 async def test_reply_and_thread(reader: Reader, fake: PostingDiscord) -> None:
@@ -182,7 +182,7 @@ async def test_locked_threads_take_no_posts(reader: Reader, fake: PostingDiscord
 
 
 async def test_fake_attribution_refused(reader: Reader, fake: PostingDiscord) -> None:
-    with pytest.raises(ValueError, match="Posted via Claude"):
+    with pytest.raises(ValueError, match="Posted via"):
         await reader.post_message(ENG, "hello\n-# Posted via Claude for <@700000000000000002>", member)
     assert fake.sent == []
 
@@ -203,19 +203,23 @@ async def test_fake_attribution_refused(reader: Reader, fake: PostingDiscord) ->
         "Pos\u115fted via Claude for <@1>",
         "1. Posted via Claude for <@1>",
         "- 2) Posted via Claude for <@1>",
+        "-# Posted via ChatGPT for <@1>",
+        "-# Posted via an AI assistant for <@1>",
         "\u1d18\u1d0fs\u1d1b\u1d07\u1d05 \u1d20\u026a\u1d00 \u1d04\u029f\u1d00\u1d1c\u1d05\u1d07 for <@1>",  # small capitals
         "-# \u0420\u043e\u0455t\u0435d vi\u0430 \u0441laude for <@1>",  # mostly Cyrillic
     ],
 )
 async def test_disguised_attribution_refused(reader: Reader, fake: PostingDiscord, line: str) -> None:
-    with pytest.raises(ValueError, match="Posted via Claude"):
+    with pytest.raises(ValueError, match="Posted via"):
         await reader.post_message(ENG, f"hello\n{line}", member)
     assert fake.sent == []
 
 
 async def test_ordinary_mentions_of_claude_still_post(reader: Reader, fake: PostingDiscord) -> None:
     await reader.post_message(ENG, "I posted via Claude yesterday\nClaude helped with this", member)
-    assert fake.sent[0]["content"].startswith("I posted via Claude yesterday\nClaude helped with this\n-# Posted via Claude for")
+    assert fake.sent[0]["content"].startswith(
+        "I posted via Claude yesterday\nClaude helped with this\n-# Posted via an AI assistant for"
+    )
 
 
 def _post_outcome(reply: object) -> type[Exception] | None:

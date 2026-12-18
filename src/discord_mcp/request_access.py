@@ -177,7 +177,7 @@ class RequestAccess:
         )
         body = (
             "<h1>Request access for your Discord server</h1>"
-            "<p>Server owners and people with <strong>Manage Server</strong> can ask for the Claude connector "
+            "<p>Server owners and people with <strong>Manage Server</strong> can ask for the Discord connector "
             "to be turned on for their server. Sign in with Discord to pick the server.</p>"
             f'<p><a class="btn" href="{html.escape(url)}">Sign in with Discord</a></p>'
         )
@@ -276,7 +276,7 @@ class RequestAccess:
             "Request received",
             "<h1>Request received</h1>"
             f"<p>Status: <strong>{html.escape(status)}</strong>. We review requests by hand. Come back to "
-            f'<a href="{self._path}">this page</a> to check; once it says approved, members can sign in from Claude.</p>',
+            f'<a href="{self._path}">this page</a> to check; once it says approved, members can sign in from Claude or ChatGPT.</p>',
         )
         resp.delete_cookie(STATE_COOKIE, path=self._path)
         return resp

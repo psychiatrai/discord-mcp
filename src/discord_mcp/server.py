@@ -284,4 +284,4 @@ def create_app() -> Any:
     app = mcp.http_app(
         path="/mcp", stateless_http=True, json_response=True, middleware=[Middleware(AboutNote, text=about)]
     )
-    return mount(app, auth, config.BASE_URL)
+    return discovery.ResourceName(mount(app, auth, config.BASE_URL))

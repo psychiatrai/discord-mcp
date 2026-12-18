@@ -67,3 +67,14 @@ def test_edge_function_may_not_write_logs_or_anything_else() -> None:
 @pytest.mark.parametrize("name", ["AdminUrl"])
 def test_operator_page_link_follows_the_custom_domain(name: str) -> None:
     assert "https://${CustomDomain}/discord/admin" in str(TEMPLATE["Outputs"][name]["Value"])
+
+
+def test_one_copy_is_kept_warm_for_quick_sign_in_checks() -> None:
+    """MCP apps give up on a connector whose first answer waits for a cold start."""
+    function = RESOURCES["Function"]["Properties"]
+    assert function["Events"]["KeepWarm"] == {
+        "Type": "ScheduleV2",
+        "Properties": {"ScheduleExpression": "rate(4 minutes)", "Input": '{"keep_warm": true}'},
+    }
+    assert "AWS_LWA_PASS_THROUGH_PATH" not in function["Environment"]["Variables"]  # default /events, a 404 in the app
+    assert function["MemorySize"] >= 1024

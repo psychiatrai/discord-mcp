@@ -200,6 +200,9 @@ async def test_everything_is_served_under_the_base_url_path(monkeypatch) -> None
 
         for path in ("/", "/mcp", "/authorize", "/request-access", "/discord/.well-known/ai-catalog.json"):
             assert (await c.get(path)).status_code == 404, path
+        # The keep-warm schedule's event (template.yaml) reaches the app here and touches nothing.
+        warm = await c.post("/events", json={"keep_warm": True})
+        assert warm.status_code == 404 and "set-cookie" not in warm.headers
 
         # MCP apps find the server from the host name alone: catalog -> server card -> MCP URL.
         catalog = await c.get("/.well-known/ai-catalog.json")

@@ -23,8 +23,8 @@ from discord_mcp.config import HOSTED_HOST, url_path
 
 VERSION = "0.2.0"  # keep in step with pyproject.toml and server.json
 NAME = "io.github.psychiatrai/discord-mcp"  # our hosted copy's name in the MCP Registry
-TITLE = "Discord connector (unofficial, by psychiatrai)"
-SELF_HOSTED_TITLE = "Discord connector (unofficial)"
+TITLE = "Unofficial Discord MCP (by psychiatrai)"
+SELF_HOSTED_TITLE = "Unofficial Discord MCP"
 # A card's description is at most 100 characters.
 DESCRIPTION = "Read Discord channels you can see, and post where admins allow it. Sign in with Discord."
 REPOSITORY = "https://github.com/psychiatrai/discord-mcp"
@@ -107,13 +107,13 @@ def catalog_route(base_url: str) -> Route:
     return Route(CATALOG_PATH, catalog_page(base_url), methods=["GET", "OPTIONS"])
 
 
-RESOURCE_NAME = "Discord"
+RESOURCE_NAME = "Unofficial Discord MCP"
 PROTECTED_RESOURCE_PREFIX = "/.well-known/oauth-protected-resource"
 
 
 class ResourceName:
     """Adds a human-readable `resource_name` (RFC 9728) to the protected-resource metadata, which FastMCP's
-    OAuth proxy leaves out. Apps that read it can suggest "Discord" as the connector's name instead of
+    OAuth proxy leaves out. Apps that read it can suggest that name for the connector's name instead of
     guessing one from the host name."""
 
     def __init__(self, app: ASGIApp, name: str = RESOURCE_NAME) -> None:

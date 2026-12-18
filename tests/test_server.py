@@ -185,7 +185,7 @@ async def test_everything_is_served_under_the_base_url_path(monkeypatch) -> None
         assert f'resource_metadata="{resource_url}"' in r.headers["www-authenticate"]
         resource = (await c.get(resource_url)).json()
         assert resource["resource"] == f"{base}/mcp" and resource["authorization_servers"] == [base]
-        assert resource["resource_name"] == "Discord"  # so apps suggest "Discord", not a name from the host
+        assert resource["resource_name"] == "Unofficial Discord MCP"  # apps suggest this, not a name from the host
         meta = (await c.get("/.well-known/oauth-authorization-server/discord")).json()
         assert meta["issuer"] == base
         for name in ("authorize", "token"):
@@ -233,7 +233,7 @@ async def test_discovery_at_the_top_of_a_host(monkeypatch) -> None:
         assert entry["url"] == f"{base}/mcp/server-card"
         card = (await c.get("/mcp/server-card")).json()
         assert card["remotes"][0]["url"] == f"{base}/mcp"
-        assert (await c.get("/.well-known/oauth-protected-resource/mcp")).json()["resource_name"] == "Discord"
+        assert (await c.get("/.well-known/oauth-protected-resource/mcp")).json()["resource_name"] == "Unofficial Discord MCP"
         # Someone else's copy never presents itself as ours.
         assert card["name"] == "test.example.discord-mcp/discord" and "psychiatrai" not in card["title"]
 
@@ -336,7 +336,7 @@ async def test_resource_name_is_added_only_to_resource_metadata() -> None:
     ])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=ResourceName(inner)), base_url="https://h.test") as c:
         r = await c.get("/.well-known/oauth-protected-resource/x")
-        assert r.json() == {"resource": "r", "resource_name": "Discord"}
+        assert r.json() == {"resource": "r", "resource_name": "Unofficial Discord MCP"}
         assert int(r.headers["content-length"]) == len(r.content)
         assert (await c.get("/.well-known/oauth-protected-resource/named")).json()["resource_name"] == "Mine"
         assert (await c.get("/other")).json() == {"resource": "r"}

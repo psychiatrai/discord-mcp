@@ -3,6 +3,7 @@
 Added to each HTML response as it leaves the app, so it also covers the sign-in and error pages
 that FastMCP writes, and any page added later. The page where a person connects their AI assistant also gets two notices
 right above its buttons: their Discord server must be approved first, and they answer for their own Claude or ChatGPT account.
+FastMCP's own logo and wording on those pages are replaced with ours.
 """
 
 from __future__ import annotations
@@ -37,11 +38,22 @@ ACCESS_NOTICE = (
     "background:#f5f7ff;color:#1f2933;font:15px/1.5 system-ui,sans-serif;overflow-wrap:anywhere\">{text}</div>"
 )
 CONNECT_FORM = b'<form id="consentForm"'  # FastMCP's page; a test fails if an update renames it
+# FastMCP's error pages always show its own logo, even when the server has an icon. A test fails if an update changes it.
+FASTMCP_LOGO = b'<img src="https://gofastmcp.com/assets/brand/blue-logo.png" alt="FastMCP" class="logo" />'
+# What "Why am I seeing this?" opens on the page where people connect. FastMCP's text names FastMCP and is hard to follow.
+WHY = re.compile(rb'(<span class="tooltip">).*?(</span>)', re.DOTALL)
+WHY_TEXT = (
+    "This connector asks you before letting a new app connect. That stops a harmful app from pretending to be you "
+    "and getting access.<br><br>"
+    '<a href="https://modelcontextprotocol.io/specification/2025-06-18/basic/security_best_practices#confused-deputy-problem" '
+    'target="_blank" rel="noopener noreferrer" class="tooltip-link">More about this risk</a>'
+).encode()
 
 
 class AboutNote:
-    def __init__(self, app: ASGIApp, text: str, access: str = "") -> None:
+    def __init__(self, app: ASGIApp, text: str, access: str = "", logo: str = "") -> None:
         self._app = app
+        self._logo = f'<img src="{html.escape(logo)}" alt="" class="logo" />'.encode() if logo else b""
         linked = re.sub(
             r"https://[^\s<]+[^\s<.]",
             lambda m: f'<a href="{m[0]}" target="_blank" rel="noopener noreferrer" style="color:#3f4fbf">{m[0]}</a>',
@@ -72,6 +84,8 @@ class AboutNote:
                     return
                 if scope["path"].endswith("/consent"):
                     body[:] = body.replace(CONNECT_FORM, self._connect_notice + CONNECT_FORM, 1)
+                    body[:] = WHY.sub(lambda m: m[1] + WHY_TEXT + m[2], body, count=1)
+                body[:] = body.replace(FASTMCP_LOGO, self._logo)
                 head, end, tail = bytes(body).rpartition(b"</body>")
                 # FastMCP's short error pages have no </body>, so the note goes at the end there.
                 page = head + self._note + end + tail if end else bytes(body) + self._note

@@ -19,7 +19,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AuthProvider
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.http import StarletteWithLifespan
-from mcp.types import ToolAnnotations
+from mcp.types import Icon, ToolAnnotations
 from pydantic import Field
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -29,6 +29,7 @@ from discord_mcp import config, discovery, usage
 from discord_mcp.about import AboutNote
 from discord_mcp.config import url_path
 from discord_mcp.discord_api import DiscordError, RateLimitedByDiscord, start_call
+from discord_mcp.icon import SELF_HOSTED, icon
 from discord_mcp.reader import AccessDenied, Caller, Reader, current_server
 
 log = logging.getLogger("discord_mcp")
@@ -82,6 +83,7 @@ def build(
     record: Recorder = usage.record,
     about: str = config.SELF_HOSTED_ABOUT,
     access: str = config.access_note("", by_request=False),
+    logo: Icon = SELF_HOSTED,
 ) -> FastMCP:
     # Our tools never change while running, so don't offer a live "tools changed" stream. Claude would hold
     # it open, and on Lambda each one fills a slot until the 60-second timeout. Read when FastMCP is created.
@@ -91,6 +93,7 @@ def build(
         # Access comes first, in case an app shows or reads only the start.
         instructions=f"{access}\n\n{INSTRUCTIONS}\n\nAbout this connector: {about}",
         description=f"{access} {about}",
+        icons=[logo],  # FastMCP also shows it on the page where people connect; without one it shows its own logo
         auth=auth,
         mask_error_details=True,
     )
@@ -271,7 +274,8 @@ def create_app() -> Any:
     )
     about = config.about(config.BASE_URL)
     access = config.access_note(config.BASE_URL, by_request=isinstance(approvals, DynamoDBApprovals))
-    mcp = build(reader, auth, about=about, access=access)
+    logo = icon(config.BASE_URL)
+    mcp = build(reader, auth, about=about, access=access, logo=logo)
     if isinstance(approvals, DynamoDBApprovals):  # hosted: admins request access on a web page
         from discord_mcp import request_access
 
@@ -295,7 +299,7 @@ def create_app() -> Any:
     discovery.register(mcp, config.BASE_URL)
     app = mcp.http_app(
         path="/mcp", stateless_http=True, json_response=True,
-        middleware=[Middleware(AboutNote, text=about, access=access)],
+        middleware=[Middleware(AboutNote, text=about, access=access, logo=logo.src)],
     )
     from discord_mcp import origin
 

@@ -48,8 +48,13 @@ def access_note(base_url: str, by_request: bool) -> str:
     )
 
 
+def is_hosted(public_url: str) -> bool:
+    """Whether this is our own hosted copy, the only one that says psychiatrai runs it and shows its logo."""
+    return urlsplit(public_url).hostname == HOSTED_HOST
+
+
 def about(public_url: str) -> str:
-    return HOSTED_ABOUT if urlsplit(public_url).hostname == HOSTED_HOST else SELF_HOSTED_ABOUT
+    return HOSTED_ABOUT if is_hosted(public_url) else SELF_HOSTED_ABOUT
 
 
 # Optional, for self-hosting: the Discord servers this copy serves. When empty, servers must be

@@ -14,6 +14,9 @@ dependencies = [
 [dependency-groups]
 dev = ["pytest", "pytest-asyncio", "mypy", "boto3-stubs[secretsmanager]"]
 
+[tool.setuptools.package-data]
+discord_mcp = ["icons/*"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

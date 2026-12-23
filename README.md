@@ -4,11 +4,16 @@ An independent, open-source developer tool run by psychiatrai. It is not part of
 platform or any clinic on it, and has no access to their systems or patient records. It isn't meant for health
 information. Not affiliated with Discord, Anthropic or OpenAI.
 
+> **Ask for access before you connect.** The hosted connector works only in Discord servers we have approved. Someone who
+> owns or manages the server asks on the [Request access](https://connectors.psychiatr.ai/discord/request-access) page.
+> Adding the bot isn't enough: until we approve the server, the connector does nothing there, and the bot leaves after
+> about 7 days. If you run your own copy, you choose the servers yourself.
+
 An unofficial [MCP](https://modelcontextprotocol.io) server that lets Claude, ChatGPT or another MCP client read your Discord server's channels
 when you ask it to, and post messages where your server admins allow it. Use it two ways:
 
-- **Hosted:** add `https://connectors.psychiatr.ai/discord/mcp` to Claude or ChatGPT and invite our bot. Nothing to
-  run. See [Use the hosted version](#use-the-hosted-version).
+- **Hosted:** [request access](https://connectors.psychiatr.ai/discord/request-access) for your server, invite our bot,
+  then add `https://connectors.psychiatr.ai/discord/mcp` to Claude or ChatGPT. Nothing to run. See [Use the hosted version](#use-the-hosted-version).
 - **Self-hosted:** run your own copy on AWS with your own bot. Same code, about 20 minutes to set up.
 
 ## How it keeps your server safe
@@ -62,7 +67,7 @@ plan, turn off "Help improve Claude" in Claude's privacy settings, or "Improve t
 | `list_threads` | Public threads or forum posts under a channel |
 | `read_messages` | Up to 100 messages, oldest first, with paging. Includes the text of cards (embeds) posted by bots |
 | `get_message` | One message, for example the one a reply points to |
-| `search_recent` | Text search over up to 1,000 recent messages, including cards (Discord gives bots no search API) |
+| `search_recent` | Text search over up to 1,000 recent messages, including cards (Discord gives bots no search API). If Discord limits us midway, it returns what it found and says the search is incomplete |
 | `post_message` | Post in a channel or public thread, or reply to a message (asks you first) |
 
 ## Known limits
@@ -73,7 +78,8 @@ plan, turn off "Help improve Claude" in Claude's privacy settings, or "Improve t
 
 ## Use the hosted version
 
-The hosted version is for people aged 18 or over, in servers we have approved.
+The hosted version is for people aged 18 or over, in servers we have approved. Start with step 1: until your server is
+approved, you can sign in, but the connector has nothing to show you.
 
 | What | Link |
 | - | - |
@@ -127,6 +133,8 @@ and Edu, only workspace owners and admins can add them. Pro accounts get the rea
 - **Your own account:** open [chatgpt.com/plugins](https://chatgpt.com/plugins), click **+**, then
   **Add custom MCP server**, with the same name, URL and **OAuth**. Tick the risk box, click **Create as a plugin**,
   then install it.
+- If the form has a **Description** box, tell your team which servers it covers, for example: "Read and post in our
+  Discord server. Other servers must request access first."
 - Each person signs in with Discord when they install it. In a chat, type **@** and pick the plugin. ChatGPT keeps a
   copy of the tool list, so after an update an admin presses **Refresh** and publishes again.
 
@@ -218,7 +226,9 @@ AWS makes a separate signing key for the page, in its own secret (about $0.40 a 
 
 To get an email when an admin requests access, also set `OperatorEmail=you@example.com`. AWS then sends
 that address a subscription email: open it and click **Confirm subscription**, or no notices arrive.
-The notice holds only the server ID. Each person can make 5 requests a day, and people you've blocked can't
+The notice holds only the server ID. The same address gets an email when the connector crashes, returns server errors,
+is turned away by the account's Lambda limit or fails 5 tool calls in 15 minutes, and when the daily clean-up or the
+operator page fails. That's a second subscription, so confirm both emails. Each person can make 5 requests a day, and people you've blocked can't
 make any. Without `OperatorEmail`, check `list-requests` yourself.
 
 To use your own host name, such as `connectors.example.com`, deploy in us-east-1:
@@ -239,8 +249,8 @@ An AWS WAF firewall limits each IP address to 100 loads of the sign-in, consent,
 20 app registrations in 5 minutes, and blocks addresses on AWS's bad-reputation list there. The MCP endpoint isn't
 limited by address, because Claude and ChatGPT reach it from shared servers. CloudFront also sends a secret header
 (made by AWS, in its own secret) that both functions check, so nobody can skip the firewall by calling the function
-URLs directly. On pay-as-you-go pricing the firewall costs about $8 a month plus $0.60 per million requests; subscribe
-the distribution to CloudFront's free flat-rate plan in the CloudFront console to pay nothing for it.
+URLs directly. The firewall costs about $8 a month plus $0.60 per million requests. CloudFront's free flat-rate plan
+didn't accept this firewall when we tried it in December 2026.
 A small Lambda@Edge function also restores the `WWW-Authenticate` header that Lambda function URLs rename, so Claude
 and ChatGPT detect the sign-in method by themselves. It runs only for `/discord/mcp`, has no permissions and writes no
 logs, and costs about $0.60 per million calls. Without a custom domain, choose **OAuth** by hand when you add the
@@ -263,7 +273,8 @@ answer waits for a cold start.
 ### Approve servers and block people
 
 If you set `OperatorUserIds`, open `AdminUrl`, sign in with Discord. You can approve or decline
-requests, remove approved servers, block or unblock people, and see usage. The script below does the same, except usage.
+requests, remove approved servers, block or unblock people, and see usage. It also lists servers that added the bot
+without asking for access, by server ID and join date, as of the last daily clean-up. The script below does the same, except usage and that list.
 
 Run these with your own AWS credentials, with `AWS_REGION` set to the region you deployed to.
 Changes take effect within a minute.

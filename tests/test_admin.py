@@ -422,3 +422,25 @@ def test_start_up_signs_sessions_with_the_pages_own_key(monkeypatch: pytest.Monk
     monkeypatch.setattr(admin_module, "Admin", lambda **kw: used.update(kw) or Site().admin)
     admin_module.create_app()
     assert used["signing_key"].startswith("only-for-the-operator-page-")
+
+
+async def test_servers_that_never_asked_are_listed_without_an_approve_button() -> None:
+    site = Site()
+    site.store.save_unapproved({NEVER_ASKED: "2026-12-22", WAITING: "2026-12-20", "<b>x": "bad"}, "2026-12-23")
+    page = (await site.sign_in()).text
+    section = page.split("Added the bot, no request</h2>")[1].split("<h2>")[0]
+    assert NEVER_ASKED in section and "added 2026-12-22, bot leaves around 2026-12-30" in section
+    assert WAITING not in section  # it asked, so it's under Waiting for approval
+    assert "&lt;b&gt;x" in section and "join date unknown" in section and "<button" not in section
+    resp = await site.client.post(PATH, data=press(await site.session(), "approve", NEVER_ASKED))
+    assert admin_module.NOTHING_CHANGED.split("'")[0] in resp.text and (COLLECTION, NEVER_ASKED) not in site.saved()
+
+
+async def test_an_old_or_missing_unapproved_list_is_not_shown_as_empty() -> None:
+    site = Site()
+    assert "hasn't saved a list" in (await site.sign_in()).text
+    site.store.save_unapproved({NEVER_ASKED: "2026-12-01"}, "2026-12-02", now=time.time() - 4 * 24 * 3600)
+    page = (await site.sign_in()).text
+    assert "hasn't saved a list" in page and NEVER_ASKED not in page
+    site.store.save_unapproved({}, "2026-12-23")
+    assert "None." in (await site.sign_in()).text

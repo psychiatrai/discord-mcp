@@ -51,6 +51,21 @@ async def test_leaves_only_servers_unapproved_after_7_days() -> None:
     assert counts == {"servers": 4, "approved": 1, "waiting": 1, "left": 1, "skipped": 1}
 
 
+async def test_saves_servers_still_waiting_with_their_join_day() -> None:
+    bot = FakeBot({APPROVED: NOW, OLD: NOW - timedelta(days=8), NEW: NOW - timedelta(days=2)})
+    saved: list[dict[str, str]] = []
+    await leave_unapproved(bot, StaticApprovals({APPROVED}), now=NOW, save=saved.append)
+    assert saved == [{NEW: "2026-12-14"}]  # not the approved one, nor the one it just left
+
+
+async def test_a_failed_save_does_not_stop_the_clean_up() -> None:
+    def broken(waiting: dict[str, str]) -> None:
+        raise RuntimeError("store down")
+
+    bot = FakeBot({OLD: NOW - timedelta(days=8)})
+    assert (await leave_unapproved(bot, StaticApprovals(()), now=NOW, save=broken))["left"] == 1
+
+
 class FailingApprovals(StaticApprovals):
     async def is_approved(self, guild_id: str) -> bool:
         raise RuntimeError("store down")
@@ -121,9 +136,11 @@ def test_handler_uses_the_approval_table_when_no_servers_are_listed(monkeypatch:
     table = FakeTable()
     DynamoDBApprovals("t", "us-east-1", client=table).add(COLLECTION, APPROVED, "2026-12-16")
     old = datetime.now(UTC) - timedelta(days=8)
-    bot = FakeBot({APPROVED: old, OLD: old})
+    bot = FakeBot({APPROVED: old, OLD: old, NEW: datetime.now(UTC)})
     monkeypatch.setattr(config, "ALLOWED_GUILD_IDS", frozenset())
     monkeypatch.setattr(app_secrets, "load_or_env", lambda: app_secrets.Secrets("t", "c", "j", "s"))
     monkeypatch.setattr("discord_mcp.discord_api.DiscordClient", lambda token: bot)
     monkeypatch.setattr("boto3.client", lambda *a, **k: table)
     assert cleanup.handler({}, None)["approved"] == 1 and bot.left == [OLD]
+    found = DynamoDBApprovals("t", "us-east-1", client=table).unapproved()
+    assert found and set(found[1]) == {NEW}

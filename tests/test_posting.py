@@ -284,7 +284,7 @@ async def test_client_rate_limit_waits_are_bounded(monkeypatch) -> None:
         [httpx.Response(429, json={"retry_after": 0.5}), httpx.Response(200, json={"id": BOT_ID})]
     )
     client = DiscordClient("test", httpx.AsyncClient(transport=httpx.MockTransport(lambda r: next(replies))))
-    assert await client.bot_user_id() == BOT_ID and slept == [0.5]
+    assert await client.bot_user_id() == BOT_ID and len(slept) == 1 and 0.5 <= slept[0] <= 1
 
     for reply in (httpx.Response(429, json={"retry_after": 600}), httpx.Response(429, text="<html>blocked</html>")):
         calls: list[int] = []
@@ -476,3 +476,31 @@ async def test_unreadable_success_from_discord_is_an_outage_not_a_crash() -> Non
     page = httpx.MockTransport(lambda r: httpx.Response(200, text="<html>"))
     with pytest.raises(DiscordError):
         await DiscordClient("test", httpx.AsyncClient(transport=page)).channel(ENG)
+
+
+@pytest.mark.parametrize("retry_after", [0, -5, 4, float("nan"), None])
+async def test_one_tool_call_has_one_waiting_allowance(monkeypatch, retry_after) -> None:
+    """Many requests in one call can't add their waits up past the function's time limit."""
+    import json
+
+    import httpx
+
+    from discord_mcp import discord_api
+    from discord_mcp.discord_api import DiscordClient, RateLimitedByDiscord
+
+    clock = [1000.0]
+
+    async def fake_sleep(s: float) -> None:
+        assert s >= discord_api.MIN_RETRY_WAIT  # never a tight loop, whatever Discord says
+        clock[0] += s
+
+    monkeypatch.setattr(discord_api.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(discord_api.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(discord_api, "_wait_until", discord_api.ContextVar("test_wait", default=None))
+    body = json.dumps({"retry_after": retry_after})
+    client = DiscordClient("test", httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(429, text=body))))
+    discord_api.start_call()
+    for _ in range(3):
+        with pytest.raises(RateLimitedByDiscord):
+            await client.channel(ENG)
+    assert clock[0] <= 1000 + discord_api.MAX_TOTAL_WAIT

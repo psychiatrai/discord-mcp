@@ -21,10 +21,12 @@ def record(tool: str, outcome: str, user_id: str | None, server_id: str | None) 
         line["user"] = user_id
     if server_id:
         line["ServerId"] = server_id
+    # Errors also count across all tools, for the alarm in template.yaml.
+    dimensions = [["Tool", "Outcome"], ["Outcome"]] if outcome == "error" else [["Tool", "Outcome"]]
     line["_aws"] = {
         "Timestamp": int(time.time() * 1000),
         "CloudWatchMetrics": [
-            {"Namespace": NAMESPACE, "Dimensions": [["Tool", "Outcome"]], "Metrics": [{"Name": "Calls", "Unit": "Count"}]}
+            {"Namespace": NAMESPACE, "Dimensions": dimensions, "Metrics": [{"Name": "Calls", "Unit": "Count"}]}
         ],
     }
     sys.stdout.write(json.dumps(line) + "\n")

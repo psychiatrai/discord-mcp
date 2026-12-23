@@ -121,6 +121,7 @@ async def test_discord_outage_is_not_reported_as_no_access(monkeypatch, name, to
 
     from discord_mcp import discord_api
 
+    expected = "limiting how fast" if name == "RateLimitedByDiscord" else "isn't answering right now"
     error = httpx.ReadTimeout("secret detail") if name == "ReadTimeout" else getattr(discord_api, name)("secret detail")
 
     async def down(*a: object, **k: object) -> None:
@@ -132,7 +133,7 @@ async def test_discord_outage_is_not_reported_as_no_access(monkeypatch, name, to
     outcomes: list[str] = []
     mcp = server.build(Reader(fake, approved()), auth=None, record=lambda t, o, u, s: outcomes.append(o))  # type: ignore[arg-type]
     async with Client(mcp) as c:
-        with pytest.raises(ToolError, match="isn't answering right now") as exc:
+        with pytest.raises(ToolError, match=expected) as exc:
             await c.call_tool(tool, args)
     assert "secret" not in str(exc.value) and outcomes == ["error"]
 

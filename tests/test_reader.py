@@ -121,7 +121,7 @@ async def test_limit_capped_and_search_bounded(reader: Reader) -> None:
     assert len((await reader.read_messages(ENG, member, limit=10_000))["messages"]) == 100
     hits = await reader.search_recent(ENG, "DEPLOY", member, scan=250)
     assert len(hits["messages"]) == 125 and hits["more"] is False
-    assert await reader.search_recent(ENG, "   ", member) == {"messages": [], "more": False}
+    assert await reader.search_recent(ENG, "   ", member) == {"messages": [], "more": False, "scanned": 0, "complete": True}
 
 
 async def test_long_content_truncated(reader: Reader, fake: FakeDiscord) -> None:
@@ -223,3 +223,27 @@ async def test_threads_under_unsupported_channels_denied(reader: Reader, fake: F
     with pytest.raises(AccessDenied):
         await reader.read_messages(THREAD_ENG, member)
     assert fake.content_reads == []
+
+
+@pytest.mark.parametrize("after_pages", [0, 2])
+async def test_search_cut_short_by_discord_returns_what_it_found(reader: Reader, fake: FakeDiscord, monkeypatch, after_pages: int) -> None:
+    from discord_mcp.discord_api import RateLimitedByDiscord
+    from tests.fakes import msg as make_msg
+
+    fake.history = [make_msg(i, f"message {i} deploy") for i in range(500)]
+    real, calls = fake.messages, 0
+
+    async def limited(*a, **k):
+        nonlocal calls
+        calls += 1
+        if calls > after_pages:  # the first pages answer
+            raise RateLimitedByDiscord("x")
+        return await real(*a, **k)
+
+    monkeypatch.setattr(fake, "messages", limited)
+    if after_pages == 0:
+        with pytest.raises(RateLimitedByDiscord):  # nothing found yet, so say it failed
+            await reader.search_recent(ENG, "deploy", member)
+        return
+    out = await reader.search_recent(ENG, "deploy", member)
+    assert out["complete"] is False and out["scanned"] == len(out["messages"]) > 100

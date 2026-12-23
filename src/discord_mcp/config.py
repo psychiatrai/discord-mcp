@@ -37,6 +37,17 @@ HOSTED_ABOUT = (
 SELF_HOSTED_ABOUT = "An independent, open-source developer tool. Not affiliated with Discord, Anthropic or OpenAI."
 
 
+def access_note(base_url: str, by_request: bool) -> str:
+    """Tells people that a Discord server must be approved before the connector works in it. Shown wherever the
+    connector describes itself: to the AI app, on the page where people connect, and when it has nothing to show."""
+    if not by_request:  # a fixed list (DISCORD_MCP_ALLOWED_GUILD_IDS), so there is no page to ask on
+        return "This connector works only in Discord servers chosen by the people who run it."
+    return (
+        "Access needed first: this connector works only in Discord servers that have been approved. Someone who owns or "
+        f"manages the server asks at {base_url}/request-access. Adding the bot to a server isn't enough."
+    )
+
+
 def about(public_url: str) -> str:
     return HOSTED_ABOUT if urlsplit(public_url).hostname == HOSTED_HOST else SELF_HOSTED_ABOUT
 

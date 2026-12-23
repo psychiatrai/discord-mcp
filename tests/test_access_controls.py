@@ -14,7 +14,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-from discord_mcp import server, usage
+from discord_mcp import config, server, usage
 from discord_mcp.approvals import BLOCKED_USERS, COLLECTION, DynamoDBApprovals, StaticApprovals
 from discord_mcp.reader import AccessDenied, Caller, Reader
 from tests.fakes import ENG, GENERAL, GUILD, MEMBER, OTHER_GUILD, THREAD_ENG, FakeDiscord, PostingDiscord, approved
@@ -117,6 +117,27 @@ async def test_usage_counts_have_no_content(fake_discord: FakeDiscord, monkeypat
     assert "secret-term" not in repr(calls) and "Acme" not in repr(calls)
 
 
+async def test_no_approved_server_says_how_to_ask(fake_discord: FakeDiscord, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[Any, ...]] = []
+    access = config.access_note("https://example.test/discord", by_request=True)
+    mcp = server.build(
+        Reader(fake_discord, StaticApprovals(())), None, record=lambda *a: calls.append(a), access=access  # type: ignore[arg-type]
+    )
+    _signed_in(monkeypatch)
+    messages = []
+    async with Client(mcp) as c:
+        for tool, args in (
+            ("list_servers", {}),
+            ("list_channels", {"server_id": GUILD}),  # exists, not approved
+            ("list_channels", {"server_id": "100000000000000099"}),  # doesn't exist
+        ):
+            with pytest.raises(ToolError, match="https://example.test/discord/request-access") as exc:
+                await c.call_tool(tool, args)
+            messages.append(str(exc.value))
+    assert messages[1] == messages[2]  # a refusal never says whether the server exists
+    assert calls[0] == ("list_servers", "ok", MEMBER, None)  # nothing went wrong, so it isn't counted as an error
+
+
 async def test_blocked_person_denied_through_tools(fake_discord: FakeDiscord, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[Any, ...]] = []
     reader = Reader(fake_discord, StaticApprovals({GUILD}, blocked_user_ids={MEMBER}))  # type: ignore[arg-type]
@@ -138,6 +159,11 @@ def test_usage_line_is_cloudwatch_metric_format() -> None:
     dims = first["_aws"]["CloudWatchMetrics"][0]["Dimensions"]
     assert dims == [["Tool", "Outcome"]]  # no IDs in metrics: they outlive the 30-day logs
     assert second["_aws"]["CloudWatchMetrics"][0]["Dimensions"] == [["Tool", "Outcome"]]
+    out = io.StringIO()
+    with redirect_stdout(out):
+        usage.record("read_messages", "error", MEMBER, GUILD)
+    error = json.loads(out.getvalue())
+    assert error["_aws"]["CloudWatchMetrics"][0]["Dimensions"] == [["Tool", "Outcome"], ["Outcome"]]  # the alarm's
 
 
 class FakeTable:

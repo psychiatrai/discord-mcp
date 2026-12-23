@@ -17,6 +17,7 @@ import httpx
 API = "https://discord.com/api/v10"
 MAX_RETRY_WAIT = 10.0  # seconds; longer waits fail fast instead of holding the request open
 MIN_RETRY_WAIT = 0.5
+MAX_RETRIES = 5  # per request, so many short waits can't turn into a stream of refused requests
 MAX_TOTAL_WAIT = 25.0  # seconds one tool call may spend waiting on rate limits (the function stops at 60)
 # When the current tool call must stop waiting (time.monotonic). start_call sets it; without it each request gets its own.
 _wait_until: ContextVar[float | None] = ContextVar("wait_until", default=None)
@@ -84,6 +85,7 @@ class DiscordClient:
             "User-Agent": "DiscordBot (https://github.com/psychiatrai/discord-mcp, 0.1.0)",
         }
         until = _wait_until.get() or time.monotonic() + MAX_TOTAL_WAIT
+        retries = 0
         while True:
             resp = await self._http.request(method, f"{API}{path}", headers=headers, params=params, json=json)
             if resp.status_code == 429:
@@ -93,8 +95,9 @@ class DiscordClient:
                     retry = MAX_RETRY_WAIT + 1  # not Discord's JSON (e.g. a Cloudflare block): don't retry
                 # A little extra, different each time, so copies waiting on the same limit don't all return at once.
                 wait = max(MIN_RETRY_WAIT, retry) + random.uniform(0, 0.5)
-                if not retry <= MAX_RETRY_WAIT or time.monotonic() + wait > until:
+                if retries >= MAX_RETRIES or not retry <= MAX_RETRY_WAIT or time.monotonic() + wait > until:
                     raise RateLimitedByDiscord("rate limited")
+                retries += 1
                 await asyncio.sleep(wait)
                 continue
             if resp.status_code in (403, 404):

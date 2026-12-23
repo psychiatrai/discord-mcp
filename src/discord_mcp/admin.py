@@ -295,25 +295,29 @@ class Admin:
         return str(user.json()["id"])
 
 
-def _unasked_html(found: tuple[str, dict[str, str]] | None, known: set[str]) -> str:
+def _unasked_html(found: tuple[str, dict[str, str], int] | None, known: set[str]) -> str:
     """Servers that added the bot but have no open request. There's nothing to approve: they haven't confirmed
     the points on the Request access page."""
     head = "<h2>Added the bot, no request</h2>"
     if found is None:
         return head + "<p>The daily check hasn't saved a list in the last 3 days.</p>"
-    checked, servers = found
+    checked, servers, unchecked = found
     rows = "".join(
         f"<li>Server ID {html.escape(gid)} <span class='status'>{_joined(day)}</span></li>"
         for gid, day in sorted(servers.items(), key=lambda s: s[1], reverse=True)
         if gid not in known
     )
     note = f"<p class='status'>From the daily check on {html.escape(checked)}, which runs at 05:00 UTC.</p>"
-    if not rows:
-        return head + "<p>None.</p>" + note
-    return (
-        head + "<p>The connector does nothing in these servers. Someone who manages the server has to ask on the Request "
-        f"access page first. Declined servers show here too.</p><ul>{rows}</ul>" + note
-    )
+    if rows:
+        head += (
+            "<p>The connector does nothing in these servers. Someone who manages the server has to ask on the Request "
+            f"access page first. Declined servers show here too.</p><ul>{rows}</ul>"
+        )
+    if unchecked:
+        head += f"<p>{unchecked} more couldn't be checked, so this list may be missing some.</p>"
+    elif not rows:
+        head += "<p>None.</p>"
+    return head + note
 
 
 def _joined(day: str) -> str:
@@ -321,7 +325,10 @@ def _joined(day: str) -> str:
         joined = datetime.date.fromisoformat(day)
     except ValueError:
         return "join date unknown"
-    return f"added {joined}, bot leaves around {joined + GRACE + datetime.timedelta(days=1)}"
+    leaves = joined + GRACE + datetime.timedelta(days=1)
+    if leaves < datetime.date.today():
+        return f"added {joined}, the bot should have left by now"
+    return f"added {joined}, bot leaves around {leaves}"
 
 
 def _today() -> str:

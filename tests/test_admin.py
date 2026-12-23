@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import html
 import logging
 import re
@@ -426,10 +427,12 @@ def test_start_up_signs_sessions_with_the_pages_own_key(monkeypatch: pytest.Monk
 
 async def test_servers_that_never_asked_are_listed_without_an_approve_button() -> None:
     site = Site()
-    site.store.save_unapproved({NEVER_ASKED: "2026-12-22", WAITING: "2026-12-20", "<b>x": "bad"}, "2026-12-23")
+    today = datetime.date.today()
+    added, leaves = today - datetime.timedelta(days=1), today + datetime.timedelta(days=7)
+    site.store.save_unapproved({NEVER_ASKED: str(added), WAITING: str(added), "<b>x": "bad"}, str(today))
     page = (await site.sign_in()).text
     section = page.split("Added the bot, no request</h2>")[1].split("<h2>")[0]
-    assert NEVER_ASKED in section and "added 2026-12-22, bot leaves around 2026-12-30" in section
+    assert NEVER_ASKED in section and f"added {added}, bot leaves around {leaves}" in section
     assert WAITING not in section  # it asked, so it's under Waiting for approval
     assert "&lt;b&gt;x" in section and "join date unknown" in section and "<button" not in section
     resp = await site.client.post(PATH, data=press(await site.session(), "approve", NEVER_ASKED))
@@ -444,3 +447,23 @@ async def test_an_old_or_missing_unapproved_list_is_not_shown_as_empty() -> None
     assert "hasn't saved a list" in page and NEVER_ASKED not in page
     site.store.save_unapproved({}, "2026-12-23")
     assert "None." in (await site.sign_in()).text
+
+
+async def test_servers_that_could_not_be_checked_are_mentioned() -> None:
+    site = Site()
+    note = "3 more couldn't be checked, so this list may be missing some."
+    for servers in ({}, {NEVER_ASKED: str(datetime.date.today())}):
+        site.store.save_unapproved(servers, "2026-12-23", 3)
+        section = (await site.sign_in()).text.split("Added the bot, no request</h2>")[1].split("<h2>")[0]
+        assert note in section and "None." not in section
+        assert (NEVER_ASKED in section) == bool(servers)
+
+
+async def test_a_server_the_bot_failed_to_leave_shows_as_overdue() -> None:
+    site = Site()
+    today = datetime.date.today()
+    due, overdue = today - datetime.timedelta(days=8), today - datetime.timedelta(days=9)
+    site.store.save_unapproved({NEVER_ASKED: str(overdue), WAITING_2 + "0": str(due)}, str(today))
+    page = (await site.sign_in()).text
+    assert f"added {overdue}, the bot should have left by now" in page
+    assert f"added {due}, bot leaves around {today}" in page

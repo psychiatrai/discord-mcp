@@ -7,7 +7,9 @@ admins a week to request access after adding the bot.
 Runs as its own small scheduled Lambda function (see template.yaml), not on the public URL.
 It only reads the bot's server list, the bot's own join date in each server and the approval
 records, and logs counts and server IDs, nothing else. It also saves the servers that are still
-unapproved (ID and join day) for the operator page, which has no way to see them itself.
+unapproved (ID and join day), and how many it couldn't check, for the operator page, which has no
+way to see them itself. Saving comes last: if it fails, the clean-up is already done, and the failed
+run sets off the clean-up alarm.
 """
 
 from __future__ import annotations
@@ -51,11 +53,13 @@ async def leave_unapproved(
     client: BotClient,
     approvals: Approvals,
     now: datetime | None = None,
-    save: Callable[[dict[str, str]], None] | None = None,
+    save: Callable[[dict[str, str], int], None] | None = None,
 ) -> dict[str, int]:
     """Leave servers that are still unapproved 7 days after the bot joined. Returns counts.
-    save gets the unapproved servers it is still in: ID, and the day the bot joined ("" if unknown)."""
+    save gets the unapproved servers it is still in, as ID and the day the bot joined ("" if unknown), and
+    how many servers couldn't be checked. An error from save is raised, after everything else is done."""
     waiting: dict[str, str] = {}
+    unchecked = 0
     now = now or datetime.now(UTC)
     counts = {"servers": 0, "approved": 0, "waiting": 0, "left": 0, "skipped": 0}
     bot_id = await client.bot_user_id()
@@ -70,10 +74,11 @@ async def leave_unapproved(
         except Exception:  # store or Discord unreachable: never leave on doubt
             log.warning("cleanup check failed server=%s", guild_id)
             counts["skipped"] += 1
+            unchecked += 1
             continue
+        waiting[guild_id] = joined.date().isoformat() if joined else ""  # until the bot has really left
         if joined is None or now - joined < GRACE:
             counts["waiting"] += 1
-            waiting[guild_id] = joined.date().isoformat() if joined else ""
             continue
         if counts["left"] >= MAX_LEAVES_PER_RUN:
             counts["skipped"] += 1
@@ -84,14 +89,12 @@ async def leave_unapproved(
             log.warning("cleanup leave failed server=%s", guild_id)
             counts["skipped"] += 1
             continue
+        del waiting[guild_id]
         counts["left"] += 1
         log.info("cleanup left server=%s", guild_id)
-    if save:
-        try:
-            await asyncio.to_thread(save, waiting)
-        except Exception as exc:  # only the operator page's list is out of date
-            log.warning("cleanup list not saved error=%s", type(exc).__name__)
     log.info("cleanup done %s", " ".join(f"{k}={v}" for k, v in counts.items()))
+    if save:
+        await asyncio.to_thread(save, waiting, unchecked)
     return counts
 
 
@@ -109,4 +112,8 @@ def handler(event: Any, context: Any) -> dict[str, int]:
         return asyncio.run(leave_unapproved(client, StaticApprovals(config.ALLOWED_GUILD_IDS)))
     store = DynamoDBApprovals(config.DYNAMODB_TABLE, config.AWS_REGION)
     today = datetime.now(UTC).date().isoformat()
-    return asyncio.run(leave_unapproved(client, store, save=lambda waiting: store.save_unapproved(waiting, today)))
+
+    def save(waiting: dict[str, str], unchecked: int) -> None:
+        store.save_unapproved(waiting, today, unchecked)
+
+    return asyncio.run(leave_unapproved(client, store, save=save))

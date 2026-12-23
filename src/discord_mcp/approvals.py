@@ -19,7 +19,8 @@ from typing import Any, Protocol
 COLLECTION = "approved-server"
 BLOCKED_USERS = "blocked-user"
 REQUESTS = "server-request"  # pending requests from the Request access page
-# One record, written by the daily clean-up: unapproved servers the bot is in (ID and the day it joined).
+# One record, written by the daily clean-up: unapproved servers the bot is in (ID and the day it joined), and how
+# many servers it couldn't check.
 UNAPPROVED = "unapproved-servers"
 UNAPPROVED_KEY = "latest"
 UNAPPROVED_TTL_SECONDS = 3 * 24 * 3600  # an old list goes away if the clean-up stops running
@@ -112,20 +113,24 @@ class DynamoDBApprovals:
 
     # --- unapproved servers the bot is in: written by cleanup.py, shown on the operator page ---
 
-    def save_unapproved(self, joined: dict[str, str], date: str, *, now: float | None = None) -> None:
-        """Replace the list. joined maps each server ID to the day the bot joined it (YYYY-MM-DD)."""
+    def save_unapproved(
+        self, joined: dict[str, str], date: str, unchecked: int = 0, *, now: float | None = None
+    ) -> None:
+        """Replace the list. joined maps each server ID to the day the bot joined it (YYYY-MM-DD). unchecked is
+        how many servers couldn't be checked, so may be missing from it."""
         self._client.put_item(
             TableName=self._table,
             Item={
                 **self._key(UNAPPROVED, UNAPPROVED_KEY),
                 "added_on": {"S": date},
                 "servers": {"M": {id_: {"S": day} for id_, day in joined.items()}},
+                "unchecked": {"N": str(unchecked)},
                 "ttl": {"N": str(int(now or time.time()) + UNAPPROVED_TTL_SECONDS)},
             },
         )
 
-    def unapproved(self) -> tuple[str, dict[str, str]] | None:
-        """(day it was checked, server ID to join day), or None without a recent check."""
+    def unapproved(self) -> tuple[str, dict[str, str], int] | None:
+        """(day it was checked, server ID to join day, how many couldn't be checked), or None without a recent check."""
         page = self._client.query(
             TableName=self._table,
             KeyConditionExpression="#c = :c",
@@ -134,7 +139,8 @@ class DynamoDBApprovals:
         )
         for item in page.get("Items", []):
             if int(item["ttl"]["N"]) > time.time():  # DynamoDB can take days to delete an expired record
-                return item["added_on"]["S"], {id_: day["S"] for id_, day in item["servers"]["M"].items()}
+                servers = {id_: day["S"] for id_, day in item["servers"]["M"].items()}
+                return item["added_on"]["S"], servers, int(item["unchecked"]["N"])
         return None
 
     def list_ids(self, collection: str) -> list[str]:

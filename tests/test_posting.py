@@ -504,3 +504,25 @@ async def test_one_tool_call_has_one_waiting_allowance(monkeypatch, retry_after)
         with pytest.raises(RateLimitedByDiscord):
             await client.channel(ENG)
     assert clock[0] <= 1000 + discord_api.MAX_TOTAL_WAIT
+
+
+async def test_repeated_short_rate_limits_stop_after_a_few_retries(monkeypatch) -> None:
+    """A tiny retry_after leaves most of the waiting allowance, so the number of requests has its own limit."""
+    import httpx
+
+    from discord_mcp import discord_api
+    from discord_mcp.discord_api import DiscordClient, RateLimitedByDiscord
+
+    async def fake_sleep(s: float) -> None:
+        pass
+
+    monkeypatch.setattr(discord_api.asyncio, "sleep", fake_sleep)
+    seen: list[str] = []
+
+    def limited(req: httpx.Request) -> httpx.Response:
+        seen.append(req.url.path)
+        return httpx.Response(429, json={"retry_after": 0.01})
+
+    with pytest.raises(RateLimitedByDiscord):
+        await DiscordClient("test", httpx.AsyncClient(transport=httpx.MockTransport(limited))).channel(ENG)
+    assert len(seen) == 1 + discord_api.MAX_RETRIES

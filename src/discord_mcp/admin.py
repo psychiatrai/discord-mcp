@@ -37,6 +37,7 @@ from starlette.routing import Route
 
 from discord_mcp.about import AboutNote
 from discord_mcp.approvals import BLOCKED_USERS, COLLECTION, REQUESTS, DynamoDBApprovals
+from discord_mcp.cleanup import GRACE
 from discord_mcp.config import SELF_HOSTED_ABOUT, url_path
 from discord_mcp.request_access import API, AUTHORIZE, SESSION_SECONDS, Signer, _page, _same
 from discord_mcp.usage_report import DAILY_ROWS, DAYS, Report, Row, UsageReport
@@ -207,10 +208,11 @@ class Admin:
         return data
 
     async def _list(self, session: str, message: str = "") -> Response:
-        waiting, approved, blocked, usage = await asyncio.gather(
+        waiting, approved, blocked, unasked, usage = await asyncio.gather(
             asyncio.to_thread(self._store.list_entries, REQUESTS),
             asyncio.to_thread(self._store.list_entries, COLLECTION),
             asyncio.to_thread(self._store.list_entries, BLOCKED_USERS),
+            asyncio.to_thread(self._store.unapproved),
             self._usage_section(),
         )
 
@@ -256,6 +258,7 @@ class Admin:
                 if requests
                 else "<p>No servers are waiting.</p>"
             )
+            + _unasked_html(unasked, {gid for gid, _ in [*waiting, *approved]})
             + "<h2>Approved servers</h2>"
             + (f"<ul>{servers}</ul>" if servers else "<p>No servers are approved yet.</p>")
             + _usage_html(usage, {**dict(waiting), **dict(approved)}, {gid for gid, _ in approved})
@@ -290,6 +293,42 @@ class Admin:
         user = await self._http.get(f"{API}/users/@me", headers={"Authorization": f"Bearer {token}"})
         user.raise_for_status()
         return str(user.json()["id"])
+
+
+def _unasked_html(found: tuple[str, dict[str, str], int] | None, known: set[str]) -> str:
+    """Servers that added the bot but have no open request. There's nothing to approve: they haven't confirmed
+    the points on the Request access page."""
+    head = "<h2>Added the bot, no request</h2>"
+    if found is None:
+        return head + "<p>The daily check hasn't saved a list in the last 3 days.</p>"
+    checked, servers, unchecked = found
+    rows = "".join(
+        f"<li>Server ID {html.escape(gid)} <span class='status'>{_joined(day)}</span></li>"
+        for gid, day in sorted(servers.items(), key=lambda s: s[1], reverse=True)
+        if gid not in known
+    )
+    note = f"<p class='status'>From the daily check on {html.escape(checked)}, which runs at 05:00 UTC.</p>"
+    if rows:
+        head += (
+            "<p>The connector does nothing in these servers. Someone who manages the server has to ask on the Request "
+            f"access page first. Declined servers show here too.</p><ul>{rows}</ul>"
+        )
+    if unchecked:
+        head += f"<p>{unchecked} more couldn't be checked, so this list may be missing some.</p>"
+    elif not rows:
+        head += "<p>None.</p>"
+    return head + note
+
+
+def _joined(day: str) -> str:
+    try:
+        joined = datetime.date.fromisoformat(day)
+    except ValueError:
+        return "join date unknown"
+    leaves = joined + GRACE + datetime.timedelta(days=1)
+    if leaves < datetime.date.today():
+        return f"added {joined}, the bot should have left by now"
+    return f"added {joined}, bot leaves around {leaves}"
 
 
 def _today() -> str:

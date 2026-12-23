@@ -179,6 +179,8 @@ class RequestAccess:
             "<h1>Request access for your Discord server</h1>"
             "<p>Server owners and people with <strong>Manage Server</strong> can ask for the Discord connector "
             "to be turned on for their server. Sign in with Discord to pick the server.</p>"
+            "<p>The connector does nothing in a server until we approve it, even if the bot is already there. "
+            "Without approval, the bot leaves about 7 days after it was added.</p>"
             f'<p><a class="btn" href="{html.escape(url)}">Sign in with Discord</a></p>'
         )
         resp = _page("Request access", body)

@@ -13,7 +13,7 @@ Parameters:
   OperatorEmail:
     Type: String
     Default: ""
-    Description: Optional email that gets a notice when a server admin requests access (confirm the SNS email once).
+    Description: Optional email for access requests and for alerts when something breaks (confirm both SNS emails once).
   AllowedGuildIds:
     Type: String
     Default: ""
@@ -55,6 +55,7 @@ Conditions:
     - !Equals [!Ref AllowedGuildIds, ""]  # with a fixed list, there is nothing to approve
   NoAdminPage: !Not [!Condition HasAdminPage]
   HasOperatorEmail: !Not [!Equals [!Ref OperatorEmail, ""]]
+  HasAdminAlarm: !And [!Condition HasAdminPage, !Condition HasOperatorEmail]
 
 Resources:
   AccessRequestsTopic:
@@ -167,7 +168,7 @@ Resources:
                 - dynamodb:DescribeTable
                 - dynamodb:DescribeTimeToLive
               Resource: !GetAtt OAuthTable.Arn
-            # The server itself can never approve servers or change blocks, even through a bug.
+            # The server itself can never approve servers, change blocks or edit the clean-up's list, even through a bug.
             # Only the operator can, on the operator page (AdminFunction) or with scripts/approve_server.py.
             - Effect: Deny
               Action:
@@ -178,7 +179,7 @@ Resources:
               Resource: !GetAtt OAuthTable.Arn
               Condition:
                 ForAnyValue:StringEquals:
-                  dynamodb:LeadingKeys: [approved-server, blocked-user]
+                  dynamodb:LeadingKeys: [approved-server, blocked-user, unapproved-servers]
             - Effect: Allow
               Action: sns:Publish
               Resource: !Ref AccessRequestsTopic
@@ -243,7 +244,7 @@ Resources:
               Resource: !GetAtt OAuthTable.Arn
               Condition:
                 ForAllValues:StringEquals:
-                  dynamodb:LeadingKeys: [approved-server, server-request, blocked-user]
+                  dynamodb:LeadingKeys: [approved-server, server-request, blocked-user, unapproved-servers]
                 "Null":
                   dynamodb:LeadingKeys: "false"
             - Effect: Allow
@@ -354,7 +355,7 @@ Resources:
   # access and operator pages 100 times in 5 minutes and register 20 apps; known bad addresses are blocked there.
   # The MCP endpoint and the token exchange aren't limited by address: every Claude or ChatGPT user reaches them from
   # the same few company servers. Signed-in people have their own limits in the app. No request samples are kept,
-  # because URLs on these pages can hold one-time sign-in codes. On CloudFront's free flat-rate plan this costs nothing.
+  # because URLs on these pages can hold one-time sign-in codes. CloudFront's free flat-rate plan refuses this firewall.
   Firewall:
     Type: AWS::WAFv2::WebACL
     Condition: HasDomain
@@ -596,6 +597,127 @@ Resources:
                   dynamodb:LeadingKeys: [approved-server]
                 "Null":
                   dynamodb:LeadingKeys: "false"  # ForAllValues alone also passes when the key is missing
+            - Effect: Allow  # the list of unapproved servers, for the operator page
+              Action: dynamodb:PutItem
+              Resource: !GetAtt OAuthTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [unapproved-servers]
+                "Null":
+                  dynamodb:LeadingKeys: "false"
+
+  # Emails the operator when something breaks. Alarms hold counts only, never user or server IDs.
+  # A topic of its own: CloudWatch can't publish to one encrypted with the AWS-managed key, as the requests topic is.
+  # Six alarms are within CloudWatch's free ten.
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasOperatorEmail
+    Properties:
+      TopicName: discord-mcp-alerts
+
+  AlertsEmail:
+    Type: AWS::SNS::Subscription
+    Condition: HasOperatorEmail
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref OperatorEmail
+
+  ServerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasOperatorEmail
+    Properties:
+      AlarmDescription: The Discord connector crashed or timed out.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref Function }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  ServerFailedRepliesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasOperatorEmail
+    Properties:
+      AlarmDescription: The Discord connector answered at least 3 requests with a server error in 5 minutes.
+      Namespace: AWS/Lambda
+      MetricName: Url5xxCount
+      Dimensions: [{ Name: FunctionName, Value: !Ref Function }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  ServerThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasOperatorEmail
+    Properties:
+      AlarmDescription: AWS turned requests away because the account's limit on Lambda copies was reached.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions: [{ Name: FunctionName, Value: !Ref Function }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  ToolErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasOperatorEmail
+    Properties:
+      AlarmDescription: At least 5 tool calls failed in 15 minutes because Discord was unreachable or limiting us, or because of a bug.
+      Namespace: DiscordMCP
+      MetricName: Calls
+      Dimensions: [{ Name: Outcome, Value: error }]
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  CleanupErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasOperatorEmail
+    Properties:
+      AlarmDescription: The daily clean-up failed. It tries again the next day.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref CleanupFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  AdminErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAdminAlarm
+    Properties:
+      AlarmDescription: The operator page crashed or timed out.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref AdminFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
 
   # Only without the operator page, which shows the same figures.
   # Usage totals for the operator: counts by tool and by server ID, active people per server.

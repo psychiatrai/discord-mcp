@@ -494,19 +494,27 @@ class Reader:
         return self._format(msg)
 
     async def search_recent(self, channel_id: str, query: str, caller: Caller, scan: int = 500) -> dict[str, Any]:
-        """Case-insensitive text match over recent history (bots have no search API). Newest first."""
+        """Case-insensitive text match over recent history (bots have no search API). Newest first.
+        If Discord's rate limit cuts the search short, returns what it found, with `complete` false."""
         await self._count_read(caller)
         await self._check(channel_id, caller)
         needle = query.strip().lower()
         if not needle:
-            return {"messages": [], "more": False}
+            return {"messages": [], "more": False, "scanned": 0, "complete": True}
         scan = max(1, min(scan, self._max_scan))
         found: list[dict[str, Any]] = []
         before: str | None = None
         seen = 0
+        complete = True
         try:
             while seen < scan:
-                batch = await self._client.messages(channel_id, min(100, scan - seen), before=before)
+                try:
+                    batch = await self._client.messages(channel_id, min(100, scan - seen), before=before)
+                except RateLimitedByDiscord:
+                    if not seen:
+                        raise  # nothing to return
+                    complete = False
+                    break
                 if not batch:
                     break
                 seen += len(batch)
@@ -517,8 +525,11 @@ class Reader:
         except (NotFound, Rejected):
             raise AccessDenied() from None
         items, more = self._capped(found)
-        log.info("search_recent user=%s channel=%s scanned=%d hits=%d", caller.user_id, channel_id, seen, len(found))
-        return {"messages": items, "more": more}
+        log.info(
+            "search_recent user=%s channel=%s scanned=%d hits=%d complete=%s",
+            caller.user_id, channel_id, seen, len(found), complete,
+        )
+        return {"messages": items, "more": more, "scanned": seen, "complete": complete}
 
     async def _start_slow_mode(self, channel: dict[str, Any], perms: int, caller: Caller) -> float | None:
         """Discord doesn't apply slow mode to bots, so we apply the channel's (or thread's) own wait

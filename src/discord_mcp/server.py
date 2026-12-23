@@ -19,7 +19,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AuthProvider
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.http import StarletteWithLifespan
-from mcp.types import ToolAnnotations
+from mcp.types import Icon, ToolAnnotations
 from pydantic import Field
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -28,7 +28,8 @@ from starlette.routing import Mount
 from discord_mcp import config, discovery, usage
 from discord_mcp.about import AboutNote
 from discord_mcp.config import url_path
-from discord_mcp.discord_api import DiscordError
+from discord_mcp.discord_api import DiscordError, RateLimitedByDiscord, start_call
+from discord_mcp.icon import SELF_HOSTED, icon
 from discord_mcp.reader import AccessDenied, Caller, Reader, current_server
 
 log = logging.getLogger("discord_mcp")
@@ -81,14 +82,18 @@ def build(
     auth: AuthProvider | None,
     record: Recorder = usage.record,
     about: str = config.SELF_HOSTED_ABOUT,
+    access: str = config.access_note("", by_request=False),
+    logo: Icon = SELF_HOSTED,
 ) -> FastMCP:
     # Our tools never change while running, so don't offer a live "tools changed" stream. Claude would hold
     # it open, and on Lambda each one fills a slot until the 60-second timeout. Read when FastMCP is created.
     fastmcp.settings.enable_subscriptions_listen = False
     mcp = FastMCP(
         discovery.TITLE,
-        instructions=f"{INSTRUCTIONS}\n\nAbout this connector: {about}",
-        description=about,
+        # Access comes first, in case an app shows or reads only the start.
+        instructions=f"{access}\n\n{INSTRUCTIONS}\n\nAbout this connector: {about}",
+        description=f"{access} {about}",
+        icons=[logo],  # FastMCP also shows it on the page where people connect; without one it shows its own logo
         auth=auth,
         mask_error_details=True,
     )
@@ -97,6 +102,7 @@ def build(
         """Run one tool call for the signed-in person and count it (totals only, no content)."""
         caller = current_caller()
         current_server.set(None)
+        start_call()
         outcome = "error"
         try:
             await reader.ensure_not_blocked(caller)
@@ -105,10 +111,14 @@ def build(
             return result
         except AccessDenied as exc:
             outcome = "denied"
-            raise ToolError(str(exc)) from None
+            # The same words for every refusal, so they don't reveal whether the server or channel exists.
+            raise ToolError(f"{exc} {access}") from None
         except ValueError as exc:
             outcome = "rejected"
             raise ToolError(str(exc)) from None
+        except RateLimitedByDiscord:
+            log.warning("discord rate limit tool=%s", tool)
+            raise ToolError("Discord is limiting how fast we can ask. Please try again in a minute.") from None
         except (DiscordError, httpx.HTTPError) as exc:  # outage, rate limit or timeout: nothing was read or posted
             log.warning("discord unavailable tool=%s error=%s", tool, type(exc).__name__)
             raise ToolError("Discord isn't answering right now. Please try again in a minute.") from None
@@ -120,8 +130,11 @@ def build(
 
     @mcp.tool(title="List servers", annotations=READ_ONLY)
     async def list_servers() -> list[dict[str, Any]]:
-        """List the Discord servers you can read through this connector."""
-        return await guarded("list_servers", lambda c: reader.list_servers(c))
+        """List the Discord servers you can read through this connector. Only approved servers that you're in appear."""
+        servers = await guarded("list_servers", lambda c: reader.list_servers(c))
+        if not servers:  # said out loud: an empty list alone leaves people guessing
+            raise ToolError(f"None of your Discord servers are available through this connector yet. {access}")
+        return servers
 
     @mcp.tool(title="List channels", annotations=READ_ONLY)
     async def list_channels(
@@ -169,7 +182,8 @@ def build(
     ) -> dict[str, Any]:
         """Find recent messages containing some text, newest first (scans history; bots have no search API).
 
-        If `more` is true, older matches were left out to keep the result small.
+        If `more` is true, older matches were left out to keep the result small. If `complete` is false, Discord's
+        rate limit ended the search after `scanned` messages: say so, and offer to search again in a minute.
         """
         return await guarded("search_recent", lambda c: reader.search_recent(channel_id, query, c, scan))
 
@@ -259,7 +273,9 @@ def create_app() -> Any:
         ),
     )
     about = config.about(config.BASE_URL)
-    mcp = build(reader, auth, about=about)
+    access = config.access_note(config.BASE_URL, by_request=isinstance(approvals, DynamoDBApprovals))
+    logo = icon(config.BASE_URL)
+    mcp = build(reader, auth, about=about, access=access, logo=logo)
     if isinstance(approvals, DynamoDBApprovals):  # hosted: admins request access on a web page
         from discord_mcp import request_access
 
@@ -282,7 +298,8 @@ def create_app() -> Any:
         )
     discovery.register(mcp, config.BASE_URL)
     app = mcp.http_app(
-        path="/mcp", stateless_http=True, json_response=True, middleware=[Middleware(AboutNote, text=about)]
+        path="/mcp", stateless_http=True, json_response=True,
+        middleware=[Middleware(AboutNote, text=about, access=access, logo=logo.src)],
     )
     from discord_mcp import origin
 

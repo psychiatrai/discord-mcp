@@ -25,7 +25,7 @@ def _actions(statement: dict[str, Any]) -> set[str]:
 def test_public_server_can_never_approve_or_unblock() -> None:
     [deny] = [s for s in _statements("Function") if s["Effect"] == "Deny"]
     assert _actions(deny) == WRITES
-    assert deny["Condition"] == {"ForAnyValue:StringEquals": {"dynamodb:LeadingKeys": ["approved-server", "blocked-user"]}}
+    assert deny["Condition"] == {"ForAnyValue:StringEquals": {"dynamodb:LeadingKeys": ["approved-server", "blocked-user", "unapproved-servers"]}}
 
 
 def test_operator_page_only_reaches_its_three_lists() -> None:
@@ -37,10 +37,30 @@ def test_operator_page_only_reaches_its_three_lists() -> None:
                 assert s["Condition"]["Null"] == {"dynamodb:LeadingKeys": "false"}
                 allowed[action] = set(s["Condition"]["ForAllValues:StringEquals"]["dynamodb:LeadingKeys"])
     assert allowed == {
-        "dynamodb:Query": {"approved-server", "server-request", "blocked-user"},
+        "dynamodb:Query": {"approved-server", "server-request", "blocked-user", "unapproved-servers"},
         "dynamodb:PutItem": {"approved-server", "blocked-user"},
         "dynamodb:DeleteItem": {"approved-server", "server-request", "blocked-user"},
     }
+
+
+def test_clean_up_can_only_write_its_own_list() -> None:
+    writes = [s for s in _statements("CleanupFunction") if _actions(s) & WRITES]
+    [write] = writes
+    assert _actions(write) == {"dynamodb:PutItem"} and write["Condition"] == {
+        "ForAllValues:StringEquals": {"dynamodb:LeadingKeys": ["unapproved-servers"]},
+        "Null": {"dynamodb:LeadingKeys": "false"},
+    }
+
+
+def test_alarms_can_reach_the_operator() -> None:
+    """CloudWatch can't publish to a topic encrypted with the AWS-managed SNS key, and fails without saying so."""
+    alarms = {n: r["Properties"] for n, r in RESOURCES.items() if r["Type"] == "AWS::CloudWatch::Alarm"}
+    assert "KmsMasterKeyId" not in RESOURCES["AlertsTopic"]["Properties"] and 5 <= len(alarms) <= 10  # ten are free
+    for alarm in alarms.values():
+        assert alarm["AlarmActions"] == [{"Ref": "AlertsTopic"}] and alarm["TreatMissingData"] == "notBreaching"
+    tools = alarms["ToolErrorsAlarm"]  # must match what usage.py writes
+    assert (tools["Namespace"], tools["MetricName"]) == ("DiscordMCP", "Calls")
+    assert tools["Dimensions"] == [{"Name": "Outcome", "Value": "error"}]
 
 
 def test_only_the_operator_page_can_read_its_signing_key() -> None:

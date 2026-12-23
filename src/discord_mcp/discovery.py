@@ -25,8 +25,10 @@ VERSION = "0.2.0"  # keep in step with pyproject.toml and server.json
 NAME = "io.github.psychiatrai/discord-mcp"  # our hosted copy's name in the MCP Registry
 TITLE = "Unofficial Discord MCP (by psychiatrai)"
 SELF_HOSTED_TITLE = "Unofficial Discord MCP"
-# A card's description is at most 100 characters.
-DESCRIPTION = "Read Discord channels you can see, and post where admins allow it. Sign in with Discord."
+# A card's description is at most 100 characters. Ours says to ask for access first; whether that's needed on a
+# self-hosted copy is up to whoever runs it.
+DESCRIPTION = "Read and post in Discord from AI apps. A server admin must request access before it works."
+SELF_HOSTED_DESCRIPTION = "Read Discord channels you can see, and post where admins allow it. Sign in with Discord."
 REPOSITORY = "https://github.com/psychiatrai/discord-mcp"
 CARD_TYPE = "application/mcp-server-card+json"
 CATALOG_TYPE = "application/ai-catalog+json"
@@ -55,7 +57,7 @@ def server_card(base_url: str) -> dict[str, Any]:
         "name": NAME if hosted else ".".join(reversed(host.split("."))) + "/discord",
         "version": VERSION,
         "title": TITLE if hosted else SELF_HOSTED_TITLE,
-        "description": DESCRIPTION,
+        "description": DESCRIPTION if hosted else SELF_HOSTED_DESCRIPTION,
         "websiteUrl": REPOSITORY,
         "repository": {"url": REPOSITORY, "source": "github"},
         "remotes": [{"type": "streamable-http", "url": f"{base_url}/mcp"}],

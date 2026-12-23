@@ -7,17 +7,29 @@ server IDs the bot is in are kept in memory (the list for 5 minutes).
 from __future__ import annotations
 
 import asyncio
+import random
 import time
+from contextvars import ContextVar
 from typing import Any
 
 import httpx
 
 API = "https://discord.com/api/v10"
 MAX_RETRY_WAIT = 10.0  # seconds; longer waits fail fast instead of holding the request open
+MIN_RETRY_WAIT = 0.5
+MAX_RETRIES = 5  # per request, so many short waits can't turn into a stream of refused requests
+MAX_TOTAL_WAIT = 25.0  # seconds one tool call may spend waiting on rate limits (the function stops at 60)
+# When the current tool call must stop waiting (time.monotonic). start_call sets it; without it each request gets its own.
+_wait_until: ContextVar[float | None] = ContextVar("wait_until", default=None)
 BOT_GUILDS_TTL = 300.0
 GUILD_PAGE = 200
 SUPPRESS_EMBEDS = 1 << 2  # message flag: no link previews
 MAX_GUILD_PAGES = 25  # up to 5,000 servers
+
+
+def start_call() -> None:
+    """Give one tool call a single waiting allowance, shared by every Discord request it makes."""
+    _wait_until.set(time.monotonic() + MAX_TOTAL_WAIT)
 
 
 class DiscordError(Exception):
@@ -72,16 +84,21 @@ class DiscordClient:
             "Authorization": f"Bearer {user_token}" if user_token else self._bot_auth,
             "User-Agent": "DiscordBot (https://github.com/psychiatrai/discord-mcp, 0.1.0)",
         }
-        for _ in range(3):
+        until = _wait_until.get() or time.monotonic() + MAX_TOTAL_WAIT
+        retries = 0
+        while True:
             resp = await self._http.request(method, f"{API}{path}", headers=headers, params=params, json=json)
             if resp.status_code == 429:
                 try:
                     retry = float(resp.json().get("retry_after", 1))
-                except (ValueError, AttributeError):
+                except (ValueError, AttributeError, TypeError):
                     retry = MAX_RETRY_WAIT + 1  # not Discord's JSON (e.g. a Cloudflare block): don't retry
-                if retry > MAX_RETRY_WAIT:
-                    break
-                await asyncio.sleep(retry)
+                # A little extra, different each time, so copies waiting on the same limit don't all return at once.
+                wait = max(MIN_RETRY_WAIT, retry) + random.uniform(0, 0.5)
+                if retries >= MAX_RETRIES or not retry <= MAX_RETRY_WAIT or time.monotonic() + wait > until:
+                    raise RateLimitedByDiscord("rate limited")
+                retries += 1
+                await asyncio.sleep(wait)
                 continue
             if resp.status_code in (403, 404):
                 raise NotFound("not found or not permitted")
@@ -95,7 +112,6 @@ class DiscordClient:
                 return resp.json()
             except ValueError:
                 raise DiscordError("unreadable response") from None
-        raise RateLimitedByDiscord("rate limited")
 
     async def _get(
         self, path: str, params: dict[str, str] | None = None, *, user_token: str | None = None

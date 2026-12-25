@@ -7,7 +7,7 @@ information. Not affiliated with Discord, Anthropic or OpenAI.
 > **Ask for access before you connect.** The hosted connector works only in Discord servers we have approved. Someone who
 > owns or manages the server asks on the [Request access](https://connectors.psychiatr.ai/discord/request-access) page.
 > Adding the bot isn't enough: until we approve the server, the connector does nothing there, and the bot leaves after
-> about 7 days. If you run your own copy, you choose the servers yourself.
+> about 7 days, after up to two reminders in the server. If you run your own copy, you choose the servers yourself.
 
 An unofficial [MCP](https://modelcontextprotocol.io) server that lets Claude, ChatGPT or another MCP client read your Discord server's channels
 when you ask it to, and post messages where your server admins allow it. Use it two ways:
@@ -20,8 +20,9 @@ when you ask it to, and post messages where your server admins allow it. Use it 
 
 - **Reads by default, posts only where allowed.** It can list servers, channels and threads, read
   messages and search recent history. It can post or reply only in channels where an admin has
-  given the bot itself **Send Messages**. What @everyone may do doesn't count. There's no code that edits, deletes, reacts, sends DMs or changes settings. The only other
-  thing the bot does by itself is leave servers that weren't approved within 7 days.
+  given the bot itself **Send Messages**. What @everyone may do doesn't count. There's no code that edits, deletes, reacts, sends DMs or changes settings. By itself, the bot does only two
+  other things: it leaves servers that weren't approved within 7 days, and before that it posts up to two reminders to
+  request access in the server's system channel, where it can. They ping nobody.
 - **Posting is clearly labelled and can't ping.** Posts come from the bot and end with
   "Posted via an AI assistant for @you". @everyone, @here, role and user mentions never notify anyone.
   A post with any line that starts "Posted via", even disguised in the common ways, is refused, so nobody can fake that line.
@@ -211,7 +212,9 @@ Your copy serves only servers you allow. Either set `AllowedGuildIds` (which bec
 `DISCORD_MCP_ALLOWED_GUILD_IDS`), or leave it empty and approve servers one by one (see
 "Approve servers and block people" below). The Request access page exists only when it's empty.
 Either way, a daily job (`discord-mcp-cleanup`) makes the bot leave any server that still isn't allowed
-7 days after the bot joined it. It runs at 05:00 UTC. If the bot joined your server more than 7 days before
+7 days after the bot joined it. It runs at 05:00 UTC. When servers are approved one by one, it also posts up to two
+reminders with the Request access link in a server that hasn't asked: one within about a day of the bot joining and one
+about two days before it leaves. They go to the server's system channel, and only if @everyone can post there. If the bot joined your server more than 7 days before
 you deploy, allow the server before the first run. If you revoke a server later, the bot leaves at the next
 run, because the 7 days count from when it joined.
 

@@ -25,7 +25,7 @@ def _actions(statement: dict[str, Any]) -> set[str]:
 def test_public_server_can_never_approve_or_unblock() -> None:
     [deny] = [s for s in _statements("Function") if s["Effect"] == "Deny"]
     assert _actions(deny) == WRITES
-    assert deny["Condition"] == {"ForAnyValue:StringEquals": {"dynamodb:LeadingKeys": ["approved-server", "blocked-user", "unapproved-servers"]}}
+    assert deny["Condition"] == {"ForAnyValue:StringEquals": {"dynamodb:LeadingKeys": ["approved-server", "blocked-user", "unapproved-servers", "access-reminder"]}}
 
 
 def test_operator_page_only_reaches_its_three_lists() -> None:
@@ -37,17 +37,17 @@ def test_operator_page_only_reaches_its_three_lists() -> None:
                 assert s["Condition"]["Null"] == {"dynamodb:LeadingKeys": "false"}
                 allowed[action] = set(s["Condition"]["ForAllValues:StringEquals"]["dynamodb:LeadingKeys"])
     assert allowed == {
-        "dynamodb:Query": {"approved-server", "server-request", "blocked-user", "unapproved-servers"},
+        "dynamodb:Query": {"approved-server", "server-request", "blocked-user", "unapproved-servers", "access-reminder"},
         "dynamodb:PutItem": {"approved-server", "blocked-user"},
         "dynamodb:DeleteItem": {"approved-server", "server-request", "blocked-user"},
     }
 
 
-def test_clean_up_can_only_write_its_own_list() -> None:
+def test_clean_up_can_only_write_its_own_records() -> None:
     writes = [s for s in _statements("CleanupFunction") if _actions(s) & WRITES]
     [write] = writes
     assert _actions(write) == {"dynamodb:PutItem"} and write["Condition"] == {
-        "ForAllValues:StringEquals": {"dynamodb:LeadingKeys": ["unapproved-servers"]},
+        "ForAllValues:StringEquals": {"dynamodb:LeadingKeys": ["unapproved-servers", "access-reminder"]},
         "Null": {"dynamodb:LeadingKeys": "false"},
     }
 

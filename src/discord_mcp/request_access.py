@@ -180,7 +180,8 @@ class RequestAccess:
             "<p>Server owners and people with <strong>Manage Server</strong> can ask for the Discord connector "
             "to be turned on for their server. Sign in with Discord to pick the server.</p>"
             "<p>The connector does nothing in a server until we approve it, even if the bot is already there. "
-            "Without approval, the bot leaves about 7 days after it was added.</p>"
+            "Without approval, the bot leaves about 7 days after it was added. Before that it posts up to two reminders in the "
+            "server's system channel, if it can post there.</p>"
             f'<p><a class="btn" href="{html.escape(url)}">Sign in with Discord</a></p>'
         )
         resp = _page("Request access", body)
@@ -233,7 +234,8 @@ class RequestAccess:
             "<h1>Choose a server</h1>"
             "<p><strong>Before you invite the bot:</strong> it can read every channel that everyone in your server "
             "can read. To keep it out of a channel, deny it View Channel there. It can post only in channels where you "
-            "give the bot itself Send Messages.</p>"
+            "give the bot itself Send Messages. The one exception is up to two reminders to request access, before the server "
+            "is approved.</p>"
             f'<form method="post" action="{self._path}">'
             f'<input type="hidden" name="session" value="{html.escape(session)}">'
             f"<fieldset><legend>Servers you manage</legend>{''.join(rows)}</fieldset>"

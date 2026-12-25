@@ -208,11 +208,12 @@ class Admin:
         return data
 
     async def _list(self, session: str, message: str = "") -> Response:
-        waiting, approved, blocked, unasked, usage = await asyncio.gather(
+        waiting, approved, blocked, unasked, reminded, usage = await asyncio.gather(
             asyncio.to_thread(self._store.list_entries, REQUESTS),
             asyncio.to_thread(self._store.list_entries, COLLECTION),
             asyncio.to_thread(self._store.list_entries, BLOCKED_USERS),
             asyncio.to_thread(self._store.unapproved),
+            asyncio.to_thread(self._store.reminders),
             self._usage_section(),
         )
 
@@ -258,7 +259,7 @@ class Admin:
                 if requests
                 else "<p>No servers are waiting.</p>"
             )
-            + _unasked_html(unasked, {gid for gid, _ in [*waiting, *approved]})
+            + _unasked_html(unasked, {gid for gid, _ in [*waiting, *approved]}, reminded)
             + "<h2>Approved servers</h2>"
             + (f"<ul>{servers}</ul>" if servers else "<p>No servers are approved yet.</p>")
             + _usage_html(usage, {**dict(waiting), **dict(approved)}, {gid for gid, _ in approved})
@@ -295,7 +296,21 @@ class Admin:
         return str(user.json()["id"])
 
 
-def _unasked_html(found: tuple[str, dict[str, str], int] | None, known: set[str]) -> str:
+REMINDED = {
+    "posted": "Reminder posted on {}.",
+    "not posted": "A reminder couldn't be posted on {}: there's no system channel the bot may post in.",
+}
+
+
+def _reminded(last: tuple[str, str] | None) -> str:
+    if not last:
+        return "No reminder yet."
+    return html.escape(REMINDED.get(last[1], "A reminder may have been posted on {}, but Discord didn't confirm it.").format(last[0]))
+
+
+def _unasked_html(
+    found: tuple[str, dict[str, str], int] | None, known: set[str], reminded: dict[str, tuple[str, str]]
+) -> str:
     """Servers that added the bot but have no open request. There's nothing to approve: they haven't confirmed
     the points on the Request access page."""
     head = "<h2>Added the bot, no request</h2>"
@@ -303,7 +318,8 @@ def _unasked_html(found: tuple[str, dict[str, str], int] | None, known: set[str]
         return head + "<p>The daily check hasn't saved a list in the last 3 days.</p>"
     checked, servers, unchecked = found
     rows = "".join(
-        f"<li>Server ID {html.escape(gid)} <span class='status'>{_joined(day)}</span></li>"
+        f"<li>Server ID {html.escape(gid)} <span class='status'>{_joined(day)}</span><br>"
+        f"<span class='status'>{_reminded(reminded.get(gid))}</span></li>"
         for gid, day in sorted(servers.items(), key=lambda s: s[1], reverse=True)
         if gid not in known
     )
@@ -311,7 +327,7 @@ def _unasked_html(found: tuple[str, dict[str, str], int] | None, known: set[str]
     if rows:
         head += (
             "<p>The connector does nothing in these servers. Someone who manages the server has to ask on the Request "
-            f"access page first. Declined servers show here too.</p><ul>{rows}</ul>"
+            f"access page first. The bot reminds them up to twice. Declined servers show here too.</p><ul>{rows}</ul>"
         )
     if unchecked:
         head += f"<p>{unchecked} more couldn't be checked, so this list may be missing some.</p>"

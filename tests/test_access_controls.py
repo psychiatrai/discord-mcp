@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from botocore.exceptions import ClientError
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
@@ -178,7 +179,10 @@ class FakeTable:
 
     def put_item(self, **kw: Any) -> None:
         item = kw["Item"]
-        self.items[(item["collection"]["S"], item["key"]["S"])] = item
+        k = (item["collection"]["S"], item["key"]["S"])
+        if kw.get("ConditionExpression") == "attribute_not_exists(#k)" and k in self.items:
+            raise ClientError({"Error": {"Code": "ConditionalCheckFailedException"}}, "PutItem")
+        self.items[k] = item
 
     def delete_item(self, **kw: Any) -> None:
         self.items.pop((kw["Key"]["collection"]["S"], kw["Key"]["key"]["S"]), None)

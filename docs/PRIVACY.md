@@ -1,6 +1,6 @@
 # Privacy policy: hosted Discord connector for Claude and ChatGPT
 
-*Effective date: 24 December 2026. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
+*Effective date: 27 December 2026. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
 
 An independent, open-source developer tool run by psychiatrai. It is not part of the psychiatrai mental-health
 platform or any clinic on it, and has no access to their systems or patient records. It isn't meant for health
@@ -15,6 +15,9 @@ can see the channel in Discord, fetches the messages from Discord and hands them
 If you ask it to post, the service checks that you may send messages there and posts your text as the
 bot, with a line saying it was posted via an AI assistant for you. That post then lives in Discord like any other message.
 
+If a server adds the bot without asking for access, the bot posts up to two reminders in that server's system channel
+before it leaves. They hold only a link to the Request access page and the date the bot leaves.
+
 ## What we collect and keep
 
 | Data | Why | Where | How long |
@@ -26,8 +29,9 @@ bot, with a line saying it was posted via an AI assistant for you. That post the
 | Access requests: server ID, server name and request date | So we can review the request | Same database | Until we approve or decline it. Unanswered requests expire after 90 days and are deleted within a few days after that |
 | Approved servers: server ID, server name and approval date | To know which servers may use the service | Same database | Until the approval is revoked |
 | Unapproved servers the bot is in: server ID and the day the bot joined | So we can see which servers added the bot without asking for access | Same database | Replaced every day; expires after 3 days and is deleted within a few days after that |
+| Reminders to unapproved servers: server ID, when the bot joined, the date and whether the reminder was posted | So a server gets each reminder only once | Same database | Expires after 14 days; deleted within a few days after that |
 | Blocked people: Discord user ID and date, only after a misuse report or if we learn they're under 18 | To stop misuse | Same database | Until unblocked |
-| Logs: for each call, the time, tool, outcome, server ID and your Discord user ID; also channel and posted-message IDs and message counts. For each access request, the time, server ID and your Discord user ID. Each time our team approves, declines or removes a server, or blocks or unblocks a person, the time, that server or user ID, and the Discord user ID of the team member. For the daily clean-up, the IDs of servers the bot left | Usage totals per server, abuse checks, security and fixing errors | AWS CloudWatch | 30 days |
+| Logs: for each call, the time, tool, outcome, server ID and your Discord user ID; also channel and posted-message IDs and message counts. For each access request, the time, server ID and your Discord user ID. Each time our team approves, declines or removes a server, or blocks or unblocks a person, the time, that server or user ID, and the Discord user ID of the team member. For the daily clean-up, the IDs of servers the bot left, or couldn't check, leave or remind | Usage totals per server, abuse checks, security and fixing errors | AWS CloudWatch | 30 days |
 | Totals: number of calls by tool and outcome, with no user or server IDs | To see how the service is doing | AWS CloudWatch | Up to 15 months |
 
 Message content and search terms are never logged, and neither are server names. Logs hold IDs only.

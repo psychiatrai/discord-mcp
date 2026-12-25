@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Any, Protocol
 
 COLLECTION = "approved-server"
@@ -24,6 +25,9 @@ REQUESTS = "server-request"  # pending requests from the Request access page
 UNAPPROVED = "unapproved-servers"
 UNAPPROVED_KEY = "latest"
 UNAPPROVED_TTL_SECONDS = 3 * 24 * 3600  # an old list goes away if the clean-up stops running
+# One record per notice the clean-up tried to post in an unapproved server (reminders.py): server ID, date, how it went.
+REMINDERS = "access-reminder"
+REMINDER_TTL_SECONDS = 14 * 24 * 3600  # longer than the 7 days a server has, so no notice is repeated
 CACHE_SECONDS = 60.0
 
 
@@ -143,12 +147,55 @@ class DynamoDBApprovals:
                 return item["added_on"]["S"], servers, int(item["unchecked"]["N"])
         return None
 
+    # --- reminders to unapproved servers: written by reminders.py, shown on the operator page ---
+
+    async def has_request(self, guild_id: str) -> bool:
+        return await self._exists(REQUESTS, guild_id)
+
+    def _reminder(self, guild_id: str, stage: str, joined: datetime, date: str, outcome: str) -> dict[str, Any]:
+        # The join time is in the key, so a server that adds the bot again later is reminded again.
+        return {
+            **self._key(REMINDERS, f"{guild_id}#{int(joined.timestamp())}#{stage}"),
+            "added_on": {"S": date},
+            "outcome": {"S": outcome},
+            "ttl": {"N": str(int(time.time()) + REMINDER_TTL_SECONDS)},
+        }
+
+    def claim_reminder(self, guild_id: str, stage: str, joined: datetime, date: str) -> bool:
+        """True once per server, join and stage; False if that notice was already tried."""
+        try:
+            self._client.put_item(
+                TableName=self._table,
+                Item=self._reminder(guild_id, stage, joined, date, "unclear"),  # stays so if we stop before finishing
+                ConditionExpression="attribute_not_exists(#k)",
+                ExpressionAttributeNames={"#k": "key"},
+            )
+        except Exception as exc:
+            if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            raise
+        return True
+
+    def finish_reminder(self, guild_id: str, stage: str, joined: datetime, date: str, outcome: str) -> None:
+        self._client.put_item(TableName=self._table, Item=self._reminder(guild_id, stage, joined, date, outcome))
+
+    def reminders(self) -> dict[str, tuple[str, str]]:
+        """Server ID to the latest notice: (date, how it went)."""
+        out: dict[str, tuple[str, str]] = {}
+        for item in self._items(REMINDERS):
+            guild_id = item["key"]["S"].partition("#")[0]
+            out[guild_id] = max(out.get(guild_id, ("", "")), (item["added_on"]["S"], item["outcome"]["S"]))
+        return out
+
     def list_ids(self, collection: str) -> list[str]:
         return [id_ for id_, _ in self.list_entries(collection)]
 
     def list_entries(self, collection: str) -> list[tuple[str, str]]:
         """(ID, name) pairs; name is empty when none was saved."""
-        out: list[tuple[str, str]] = []
+        return [(i["key"]["S"], i.get("name", {}).get("S", "")) for i in self._items(collection)]
+
+    def _items(self, collection: str) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
         kwargs: dict[str, Any] = {
             "TableName": self._table,
             "KeyConditionExpression": "#c = :c",
@@ -158,7 +205,7 @@ class DynamoDBApprovals:
         }
         while True:
             page = self._client.query(**kwargs)
-            out += [(i["key"]["S"], i.get("name", {}).get("S", "")) for i in page.get("Items", [])]
+            out += page.get("Items", [])
             if "LastEvaluatedKey" not in page:
                 return out
             kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]

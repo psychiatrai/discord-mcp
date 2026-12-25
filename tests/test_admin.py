@@ -467,3 +467,16 @@ async def test_a_server_the_bot_failed_to_leave_shows_as_overdue() -> None:
     page = (await site.sign_in()).text
     assert f"added {overdue}, the bot should have left by now" in page
     assert f"added {due}, bot leaves around {today}" in page
+
+
+async def test_the_last_reminder_is_shown_for_each_server() -> None:
+    site = Site()
+    now = datetime.datetime.now(datetime.UTC)
+    servers = {str(100000000000000040 + i): outcome for i, outcome in enumerate(["posted", "not posted", "unclear", ""])}
+    for gid, outcome in servers.items():
+        if outcome:
+            site.store.finish_reminder(gid, "first", now, "2026-12-24", outcome)
+    site.store.save_unapproved({gid: str(now.date()) for gid in servers}, str(now.date()))
+    page = (await site.sign_in()).text
+    for text in ("Reminder posted on 2026-12-24.", "couldn't be posted on 2026-12-24", "Discord didn't confirm", "No reminder yet."):
+        assert page.count(html.escape(text)) == 1

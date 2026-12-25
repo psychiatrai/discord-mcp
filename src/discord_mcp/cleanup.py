@@ -2,11 +2,12 @@
 
 Unapproved servers get nothing from the connector anyway. Leaving them keeps the bot's server
 count for the servers that use it (Discord asks bots in 100 or more servers to verify), and gives
-admins a week to request access after adding the bot.
+admins a week to request access after adding the bot. Servers that haven't asked get up to two
+reminders in that week (reminders.py).
 
 Runs as its own small scheduled Lambda function (see template.yaml), not on the public URL.
-It only reads the bot's server list, the bot's own join date in each server and the approval
-records, and logs counts and server IDs, nothing else. It also saves the servers that are still
+It reads the bot's server list, the bot's own join date in each server, the approval and request
+records and, to post a reminder, which channel is the server's system channel. It logs counts and server IDs, nothing else. It also saves the servers that are still
 unapproved (ID and join day), and how many it couldn't check, for the operator page, which has no
 way to see them itself. Saving comes last: if it fails, the clean-up is already done, and the failed
 run sets off the clean-up alarm.
@@ -16,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
@@ -54,10 +55,13 @@ async def leave_unapproved(
     approvals: Approvals,
     now: datetime | None = None,
     save: Callable[[dict[str, str], int], None] | None = None,
+    remind: Callable[[dict[str, datetime]], Awaitable[object]] | None = None,
 ) -> dict[str, int]:
     """Leave servers that are still unapproved 7 days after the bot joined. Returns counts.
     save gets the unapproved servers it is still in, as ID and the day the bot joined ("" if unknown), and
-    how many servers couldn't be checked. An error from save is raised, after everything else is done."""
+    how many servers couldn't be checked. An error from save is raised, after everything else is done.
+    remind gets those servers with the exact time the bot joined, where that's known."""
+    joins: dict[str, datetime] = {}
     waiting: dict[str, str] = {}
     unchecked = 0
     now = now or datetime.now(UTC)
@@ -77,6 +81,8 @@ async def leave_unapproved(
             unchecked += 1
             continue
         waiting[guild_id] = joined.date().isoformat() if joined else ""  # until the bot has really left
+        if joined:
+            joins[guild_id] = joined
         if joined is None or now - joined < GRACE:
             counts["waiting"] += 1
             continue
@@ -89,10 +95,12 @@ async def leave_unapproved(
             log.warning("cleanup leave failed server=%s", guild_id)
             counts["skipped"] += 1
             continue
-        del waiting[guild_id]
+        del waiting[guild_id], joins[guild_id]
         counts["left"] += 1
         log.info("cleanup left server=%s", guild_id)
     log.info("cleanup done %s", " ".join(f"{k}={v}" for k, v in counts.items()))
+    if remind:
+        await remind(joins)
     if save:
         await asyncio.to_thread(save, waiting, unchecked)
     return counts
@@ -100,7 +108,7 @@ async def leave_unapproved(
 
 def handler(event: Any, context: Any) -> dict[str, int]:
     """Entry point for the scheduled Lambda function."""
-    from discord_mcp import app_secrets, config
+    from discord_mcp import app_secrets, config, reminders
     from discord_mcp.approvals import DynamoDBApprovals, StaticApprovals
     from discord_mcp.discord_api import DiscordClient
 
@@ -111,9 +119,14 @@ def handler(event: Any, context: Any) -> dict[str, int]:
     if config.ALLOWED_GUILD_IDS:  # no operator page, so nobody to show the list to
         return asyncio.run(leave_unapproved(client, StaticApprovals(config.ALLOWED_GUILD_IDS)))
     store = DynamoDBApprovals(config.DYNAMODB_TABLE, config.AWS_REGION)
-    today = datetime.now(UTC).date().isoformat()
+    now = datetime.now(UTC)
+    today = now.date().isoformat()
 
     def save(waiting: dict[str, str], unchecked: int) -> None:
         store.save_unapproved(waiting, today, unchecked)
 
-    return asyncio.run(leave_unapproved(client, store, save=save))
+    async def remind(joins: dict[str, datetime]) -> object:
+        return await reminders.remind(client, store, joins, now=now, grace=GRACE, base_url=config.BASE_URL)
+
+    # Without the public address there's no Request access page to point to.
+    return asyncio.run(leave_unapproved(client, store, now, save=save, remind=remind if config.BASE_URL else None))

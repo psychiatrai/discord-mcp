@@ -179,7 +179,7 @@ Resources:
               Resource: !GetAtt OAuthTable.Arn
               Condition:
                 ForAnyValue:StringEquals:
-                  dynamodb:LeadingKeys: [approved-server, blocked-user, unapproved-servers]
+                  dynamodb:LeadingKeys: [approved-server, blocked-user, unapproved-servers, access-reminder]
             - Effect: Allow
               Action: sns:Publish
               Resource: !Ref AccessRequestsTopic
@@ -244,7 +244,7 @@ Resources:
               Resource: !GetAtt OAuthTable.Arn
               Condition:
                 ForAllValues:StringEquals:
-                  dynamodb:LeadingKeys: [approved-server, server-request, blocked-user, unapproved-servers]
+                  dynamodb:LeadingKeys: [approved-server, server-request, blocked-user, unapproved-servers, access-reminder]
                 "Null":
                   dynamodb:LeadingKeys: "false"
             - Effect: Allow
@@ -551,7 +551,8 @@ Resources:
             FunctionAssociations:
               - { EventType: viewer-request, FunctionARN: !GetAtt EdgeFunction.FunctionARN }
 
-  # Once a day the bot leaves servers that weren't approved within 7 days of adding it (cleanup.py).
+  # Once a day the bot leaves servers that weren't approved within 7 days of adding it (cleanup.py), and reminds the
+  # others to request access (reminders.py).
   # A separate function with no URL, so nobody outside can trigger it.
   CleanupLogGroup:
     Type: AWS::Logs::LogGroup
@@ -574,6 +575,7 @@ Resources:
         MaximumRetryAttempts: 0  # a failed run waits for the next day, so the per-run cap holds
       Environment:
         Variables:
+          DISCORD_MCP_BASE_URL: !If [HasDomain, !Sub "https://${CustomDomain}/discord", !Ref BaseUrl]  # for the link in reminders
           DISCORD_MCP_ALLOWED_GUILD_IDS: !Ref AllowedGuildIds
           DISCORD_MCP_TABLE: !Ref OAuthTable
           DISCORD_MCP_SECRET_ID: discord-mcp
@@ -594,15 +596,15 @@ Resources:
               Resource: !GetAtt OAuthTable.Arn
               Condition:
                 ForAllValues:StringEquals:
-                  dynamodb:LeadingKeys: [approved-server]
+                  dynamodb:LeadingKeys: [approved-server, server-request]
                 "Null":
                   dynamodb:LeadingKeys: "false"  # ForAllValues alone also passes when the key is missing
-            - Effect: Allow  # the list of unapproved servers, for the operator page
+            - Effect: Allow  # the list of unapproved servers, for the operator page, and which reminders were posted
               Action: dynamodb:PutItem
               Resource: !GetAtt OAuthTable.Arn
               Condition:
                 ForAllValues:StringEquals:
-                  dynamodb:LeadingKeys: [unapproved-servers]
+                  dynamodb:LeadingKeys: [unapproved-servers, access-reminder]
                 "Null":
                   dynamodb:LeadingKeys: "false"
 

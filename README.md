@@ -46,7 +46,7 @@ when you ask it to, and post messages where your server admins allow it. Use it 
   The only stored data is sign-in records (encrypted, removed after 30 days of no use; the database
   deletes expired records within a few days) and short-lived counters of how many reads, posts
   and access requests each person made (Discord user ID and a count only), plus the IDs and names of servers that asked for
-  access (unanswered requests are deleted after 90 days) or were approved, the IDs of blocked people, and slow-mode waits (Discord user ID, channel ID and end time). Logs hold IDs and counts, never message text or search terms.
+  access or were approved, what the admin said a server is for (deleted with the request: when it's answered, or after 90 days), the IDs of blocked people, and slow-mode waits (Discord user ID, channel ID and end time). Logs hold IDs and counts, never message text or search terms.
 
 **You're responsible for what your AI assistant reads on your account.** Messages you ask it to read go to Anthropic
 (Claude) or OpenAI (ChatGPT) under your own account there. We leave out what Discord marks as age-restricted, explicit, gore or self-harm, but can't catch what
@@ -90,7 +90,7 @@ approved, you can sign in, but the connector has nothing to show you.
 
 1. **Request access** (server admin): open the [Request access](https://connectors.psychiatr.ai/discord/request-access)
    page and sign in with Discord. We check with Discord that you own the server or have **Manage Server** or
-   **Administrator** there, and list only those servers. Pick one and tick the three declarations: it isn't
+   **Administrator** there, and list only those servers. Pick one, say in a few words what it's for, and tick the three declarations: it isn't
    age-restricted and the bot won't see adult content, gore, gambling or regulated goods, it isn't aimed at children,
    and the bot won't be let into channels with health or other sensitive information (see the [terms](docs/TERMS.md)).
    We approve requests by hand; open the page again to see the status. Until we approve it, a server gets nothing,
@@ -278,7 +278,7 @@ answer waits for a cold start.
 ### Approve servers and block people
 
 If you set `OperatorUserIds`, open `AdminUrl`, sign in with Discord. You can approve or decline
-requests, remove approved servers, block or unblock people, and see usage. It also lists servers that added the bot
+requests (each shows what the admin said the server is for), remove approved servers, block or unblock people, and see usage. It also lists servers that added the bot
 without asking for access, by server ID and join date, as of the last daily clean-up. The script below does the same, except usage and that list,
 and a server approved with it is told at the next daily run instead of straight away.
 

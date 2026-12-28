@@ -13,7 +13,7 @@ from starlette.routing import Route
 
 from discord_mcp.approvals import BLOCKED_USERS, COLLECTION, REQUESTS, DynamoDBApprovals
 from discord_mcp.rate_limit import MemoryRateLimiter
-from discord_mcp.request_access import CALLBACK, PATH, STATE_COOKIE, RequestAccess, Signer, manages
+from discord_mcp.request_access import CALLBACK, PATH, STATE_COOKIE, RequestAccess, Signer, clean_purpose, manages
 from tests.test_access_controls import FakeTable
 
 OWNED = "100000000000000011"
@@ -75,7 +75,7 @@ def _session(page: str) -> str:
     return m.group(1).replace("&quot;", '"')
 
 
-ALL_YES = {"not_age_restricted": "yes", "not_for_children": "yes", "no_sensitive": "yes"}
+ALL_YES = {"not_age_restricted": "yes", "not_for_children": "yes", "no_sensitive": "yes", "purpose": "A book club"}
 
 
 async def test_lists_only_managed_servers_without_ending_sign_in(setup) -> None:
@@ -100,7 +100,7 @@ async def test_request_saved_as_ids_only_and_operator_notified(setup) -> None:
     page = await _sign_in(client)
     resp = await client.post(PATH, data={"session": _session(page), "server_id": MANAGED, **ALL_YES})
     assert resp.status_code == 200 and "pending" in resp.text
-    assert set(table.items[(REQUESTS, MANAGED)]) == {"collection", "key", "added_on", "name", "ttl"}
+    assert set(table.items[(REQUESTS, MANAGED)]) == {"collection", "key", "added_on", "name", "purpose", "ttl"}
     expires = int(table.items[(REQUESTS, MANAGED)]["ttl"]["N"])
     assert 89 * 86400 < expires - time.time() <= 90 * 86400  # unanswered requests are deleted after 90 days
     assert table.items[(REQUESTS, MANAGED)]["name"] == {"S": "Managed"}  # no user ID stored
@@ -113,7 +113,10 @@ async def test_request_saved_as_ids_only_and_operator_notified(setup) -> None:
     [
         (MEMBER_ONLY, ALL_YES, 403),  # not a server they manage
         ("100000000000000099", ALL_YES, 403),  # not in their list at all
-        (MANAGED, {"not_age_restricted": "yes"}, 400),  # declarations missing
+        (MANAGED, {"not_age_restricted": "yes", "purpose": "A book club"}, 400),  # declarations missing
+        (MANAGED, {**ALL_YES, "purpose": ""}, 400),  # no answer
+        (MANAGED, {**ALL_YES, "purpose": " \n\u202e .. "}, 400),  # nothing readable
+        (MANAGED, {**ALL_YES, "purpose": "x" * 201}, 400),
     ],
 )
 async def test_bad_submissions_rejected(setup, server_id: str, extra: dict[str, str], status: int) -> None:
@@ -247,3 +250,41 @@ async def test_no_second_request_for_a_server_approved_a_moment_ago(setup) -> No
     table.items[(COLLECTION, OWNED)] = {"collection": {"S": COLLECTION}, "key": {"S": OWNED}}
     resp = await client.post(PATH, data={"session": _session(page), "server_id": OWNED, **ALL_YES})
     assert "approved" in resp.text and (REQUESTS, OWNED) not in table.items and notified == []
+
+
+@pytest.mark.parametrize(
+    ("typed", "kept"),
+    [
+        ("  A book\r\n club\t", "A book club"),
+        ("team\x1b[31m\u202echat\x00", "team[31mchat"),
+        ("\u06a9\u062a\u0627\u0628\u200c\u06a9\u0644\u0628", "\u06a9\u062a\u0627\u0628\u200c\u06a9\u0644\u0628"),  # Urdu keeps its joiners
+        ("\U0001f600", ""),
+        ("...", ""),
+    ],
+)
+def test_the_answer_is_one_readable_line(typed: str, kept: str) -> None:
+    assert clean_purpose(typed) == kept
+
+
+async def test_the_answer_goes_with_the_request_and_is_never_logged(setup, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO")
+    client, table, _, _ = setup
+    page = await _sign_in(client)
+    assert 'name="purpose" maxlength="200" required' in page
+    await client.post(PATH, data={"session": _session(page), "server_id": MANAGED, **ALL_YES, "purpose": "Unusual answer"})
+    assert table.items[(REQUESTS, MANAGED)]["purpose"] == {"S": "Unusual answer"}
+    assert "Unusual answer" not in caplog.text
+    from scripts.approve_server import main
+
+    assert main(["approve", MANAGED], DynamoDBApprovals("t", "us-east-1", client=table)) == 0
+    assert "Unusual answer" not in str(table.items) and (COLLECTION, MANAGED) in table.items
+
+
+def test_the_script_lists_answers(capsys: pytest.CaptureFixture[str]) -> None:
+    from scripts.approve_server import main
+
+    store = DynamoDBApprovals("t", "us-east-1", client=FakeTable())
+    store.add(REQUESTS, MANAGED, "2026-12-28", "Managed", purpose="A book club")
+    store.add(REQUESTS, OWNED, "2026-12-28")  # from before the question
+    assert main(["list-requests"], store) == 0
+    assert capsys.readouterr().out.splitlines() == [f"{MANAGED}\tManaged\tA book club", f"{OWNED}\tNo name\tNo answer"]

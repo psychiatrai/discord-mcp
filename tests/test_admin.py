@@ -534,3 +534,13 @@ def test_the_notice_is_asked_for_without_waiting() -> None:
 
     announcer("clean-up", "us-east-1", client=Lambda())(WAITING)
     assert calls == [{"FunctionName": "clean-up", "InvocationType": "Event", "Payload": b'{"approved": "%s"}' % WAITING.encode()}]
+
+
+async def test_each_request_shows_what_the_server_is_for() -> None:
+    site = Site()
+    site.store.add(REQUESTS, WAITING, "2026-12-28", "Test server", purpose="A <b>book</b> club")
+    session = await site.session()  # the other request is from before the question
+    page = (await site.client.post(PATH, data=press(session, "refresh"))).text
+    assert "What it's for: <bdi>A &lt;b&gt;book&lt;/b&gt; club</bdi>" in page and page.count("no answer, because they asked before") == 1
+    await site.client.post(PATH, data=press(session))
+    assert "book" not in str(site.table.items) and (COLLECTION, WAITING) in site.saved()  # deleted on approval

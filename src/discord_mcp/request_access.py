@@ -4,9 +4,10 @@
    then dropped; it's never stored. We don't revoke it, because Discord would then also end the
    admin's own sign-in to the connector. It expires by itself.
 2. We list only servers where Discord says they're the owner or have Manage Server.
-3. They confirm the server isn't age-restricted or aimed at children and won't use the
+3. They say what the server is for, and confirm it isn't age-restricted or aimed at children and won't use the
    bot in channels with health or other sensitive information.
-4. The request is saved as the server ID, its name and the date, and the operator is notified.
+4. The request is saved as the server ID, its name, that answer and the date, and the operator is notified.
+   The answer is deleted with the request, when the operator approves or declines it.
    The operator approves on the operator page (admin.py) or with scripts/approve_server.py; the
    admin can come back to this page to see the status.
 
@@ -25,6 +26,7 @@ import hmac
 import html
 import json
 import logging
+import re
 import secrets
 import time
 from collections.abc import Callable
@@ -52,6 +54,7 @@ CALLBACK = "/request-access/callback"
 GUILD_PAGE = 200
 MAX_GUILD_PAGES = 5  # Discord caps a person at a few hundred servers
 MAX_MANAGED = 200
+MAX_PURPOSE = 200  # characters
 REQUEST_TTL_SECONDS = 90 * 24 * 3600  # unanswered requests are deleted after 90 days
 
 SECURITY_HEADERS = {
@@ -79,6 +82,16 @@ DECLARATIONS = {
 def _same(a: str, b: str) -> bool:
     """Constant-time comparison that also accepts non-ASCII input (compare_digest on str doesn't)."""
     return hmac.compare_digest(a.encode("utf-8", "replace"), b.encode("utf-8", "replace"))
+
+
+# Characters that could hide or reorder text on the operator page. Joiners stay: Urdu and emoji need them.
+_HIDDEN = re.compile("[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
+
+
+def clean_purpose(text: str) -> str:
+    """The answer on one line, or "" if nothing readable is left."""
+    text = " ".join(_HIDDEN.sub("", " ".join(text.split())).split())
+    return text if any(c.isalnum() for c in text) else ""
 
 
 def manages(guild: dict[str, Any]) -> bool:
@@ -118,7 +131,7 @@ class Signer:
 
 
 NOTE = (
-    "For a request we store the server's ID and name, and the date. "
+    "For a request we store the server's ID and name, what you say it's for, and the date. "
     "Our logs keep your Discord user ID for 30 days."
 )
 
@@ -132,6 +145,7 @@ body{{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:2rem auto;paddin
 h1{{font-size:1.5rem}} .btn{{display:inline-block;background:#3f4fbf;color:#fff;padding:.6rem 1rem;border:0;border-radius:6px;text-decoration:none;font-size:1rem;cursor:pointer}}
 .btn.plain{{background:#fff;color:#3f4fbf;outline:1px solid #3f4fbf;outline-offset:-1px}} h2{{font-size:1.15rem;margin-top:2rem}}
 label{{display:block;margin:.5rem 0}} fieldset{{border:1px solid #cbd2d9;border-radius:6px;margin:1rem 0}}
+input[name=purpose]{{font:inherit;box-sizing:border-box;width:100%;padding:.5rem;border:1px solid #7b8794;border-radius:6px}}
 .status{{color:#52606d;font-size:.9rem}} .note{{color:#52606d;font-size:.9rem;margin-top:2rem}}
 {css}</style></head><body>{body}
 <p class="note">{html.escape(note, quote=False)}</p>
@@ -239,6 +253,11 @@ class RequestAccess:
             f'<form method="post" action="{self._path}">'
             f'<input type="hidden" name="session" value="{html.escape(session)}">'
             f"<fieldset><legend>Servers you manage</legend>{''.join(rows)}</fieldset>"
+            '<p><label for="purpose">What is this server for?</label>'
+            f'<input id="purpose" name="purpose" maxlength="{MAX_PURPOSE}" required pattern=".*\\S.*" dir="auto" autocomplete="off" '
+            'title="A few words about your server" aria-describedby="purpose-hint"><br>'
+            "<span class='status' id='purpose-hint'>A few words are enough, for example \"a book club\" or \"our company's team chat\". "
+            "Please leave out names, contact details and health information.</span></p>"
             f"<fieldset><legend>Please confirm</legend>{checks}</fieldset>"
             '<button class="btn" type="submit">Request access</button></form>'
         )
@@ -257,6 +276,11 @@ class RequestAccess:
             return self._error("Please pick one of the servers you manage.", 403)
         if any(form.get(key) != "yes" for key in DECLARATIONS):
             return self._error("Please confirm all three points.")
+        purpose = clean_purpose(str(form.get("purpose", "")))
+        if not purpose:
+            return self._error("Please say in a few words what the server is for.")
+        if len(purpose) > MAX_PURPOSE:
+            return self._error(f"Please say what the server is for in at most {MAX_PURPOSE} characters.")
         user_id = str(session.get("u"))
         if await self._blocked(user_id):
             return self._error(BLOCKED, 403)
@@ -269,7 +293,7 @@ class RequestAccess:
                 await self._limiter.hit(user_id)
             except RateLimited:
                 return self._error("You've sent several requests today. Please try again tomorrow.", 429)
-            await self._add_request(gid, names.get(gid, ""))
+            await self._add_request(gid, names.get(gid, ""), purpose)
             try:
                 await asyncio.to_thread(self._notify, gid)
             except Exception:  # the request is saved; a missed notice shows up in list-requests
@@ -304,10 +328,10 @@ class RequestAccess:
             return "pending"
         return "not requested"
 
-    async def _add_request(self, guild_id: str, name: str) -> None:
+    async def _add_request(self, guild_id: str, name: str, purpose: str) -> None:
         await asyncio.to_thread(
             self._store.add, REQUESTS, guild_id, datetime.date.today().isoformat(), name,
-            expires_at=int(time.time()) + REQUEST_TTL_SECONDS,
+            expires_at=int(time.time()) + REQUEST_TTL_SECONDS, purpose=purpose,
         )
         self._store.forget(REQUESTS, guild_id)
 

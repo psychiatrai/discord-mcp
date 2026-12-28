@@ -83,7 +83,7 @@ async def test_servers_that_asked_hear_nothing(store: DynamoDBApprovals) -> None
     store.add(REQUESTS, NEW, "2026-12-16", "Test server")
     bot = FakeDiscord()
     await run(bot, store, {NEW: NOW})
-    assert bot.sent == [] and store.reminders() == {}
+    assert bot.sent == [] and store.notices()[0] == {}
 
 
 async def test_adding_the_bot_again_starts_over(store: DynamoDBApprovals) -> None:
@@ -108,7 +108,7 @@ async def test_adding_the_bot_again_starts_over(store: DynamoDBApprovals) -> Non
 )
 async def test_outcome_is_saved_and_never_retried(bot: FakeDiscord, outcome: str, store: DynamoDBApprovals) -> None:
     await run(bot, store, {NEW: NOW})
-    assert store.reminders() == {NEW: ("2026-12-16", outcome)}
+    assert store.notices()[0] == {NEW: ("2026-12-16", outcome)}
     sent = len(bot.sent)
     bot.error, bot.guild_data, bot.channel_data = None, {"system_channel_id": CHANNEL, "nsfw_level": 0}, {}
     await run(bot, store, {NEW: NOW})
@@ -127,13 +127,13 @@ async def test_nothing_is_posted_when_the_store_is_down() -> None:
 
 async def test_a_rate_limit_stops_the_run(store: DynamoDBApprovals) -> None:
     counts = await run(FakeDiscord(error=RateLimitedByDiscord("wait")), store, {NEW: NOW, OTHER: NOW})
-    assert counts["failed"] == 1 and len(store.reminders()) == 1
+    assert counts["failed"] == 1 and len(store.notices()[0]) == 1
 
 
 async def test_a_run_is_capped_and_serves_those_leaving_soonest_first(store: DynamoDBApprovals, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(reminders, "MAX_PER_RUN", 1)
     await run(FakeDiscord(), store, {NEW: NOW, ENDING: NOW - timedelta(days=5)})
-    assert set(store.reminders()) == {ENDING}
+    assert set(store.notices()[0]) == {ENDING}
 
 
 async def test_a_slow_discord_cannot_use_up_the_clean_up(store: DynamoDBApprovals, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -146,10 +146,12 @@ async def test_a_slow_discord_cannot_use_up_the_clean_up(store: DynamoDBApproval
 
     monkeypatch.setattr(reminders, "MAX_SECONDS", 0.05)
     await run(Slow(), store, {NEW: NOW})
-    assert store.reminders() == {NEW: ("2026-12-16", "unclear")}
+    assert store.notices()[0] == {NEW: ("2026-12-16", "unclear")}
 
 
-def whole_run(monkeypatch: pytest.MonkeyPatch, base_url: str, member_joined: dict[str, datetime]) -> tuple[FakeTable, list[tuple[str, str, Any]]]:
+def whole_run(
+    monkeypatch: pytest.MonkeyPatch, base_url: str, member_joined: dict[str, datetime], approved_on: str = "2026-12-01", event: Any = None
+) -> tuple[FakeTable, list[tuple[str, str, Any]]]:
     """The real handler and Discord client against a made-up Discord."""
     calls: list[tuple[str, str, Any]] = []
 
@@ -169,14 +171,14 @@ def whole_run(monkeypatch: pytest.MonkeyPatch, base_url: str, member_joined: dic
         return httpx.Response(200, json={"id": CHANNEL})
 
     table = FakeTable()
-    DynamoDBApprovals("t", "us-east-1", client=table).add(COLLECTION, OTHER, "2026-12-16")
+    DynamoDBApprovals("t", "us-east-1", client=table).add(COLLECTION, OTHER, approved_on)
     client = DiscordClient("test-token", http=httpx.AsyncClient(transport=httpx.MockTransport(answer)))
     monkeypatch.setattr(config, "ALLOWED_GUILD_IDS", frozenset())
     monkeypatch.setattr(config, "BASE_URL", base_url)
     monkeypatch.setattr(app_secrets, "load_or_env", lambda: app_secrets.Secrets("t", "c", "j", "s"))
     monkeypatch.setattr("discord_mcp.discord_api.DiscordClient", lambda token: client)
     monkeypatch.setattr("boto3.client", lambda *a, **k: table)
-    cleanup.handler({}, None)
+    cleanup.handler(event or {}, None)
     return table, calls
 
 
@@ -201,4 +203,106 @@ def test_the_latest_reminder_counts(store: DynamoDBApprovals) -> None:
     joined = NOW - timedelta(days=5)
     store.finish_reminder(NEW, "last", joined, "2026-12-16", "not posted")
     store.finish_reminder(NEW, "first", joined, "2026-12-11", "posted")
-    assert store.reminders() == {NEW: ("2026-12-16", "not posted")}
+    assert store.notices()[0] == {NEW: ("2026-12-16", "not posted")}
+
+
+# --- word that a server was approved ---
+
+
+async def tell(bot: FakeDiscord, store: Any, now: datetime = NOW) -> str | None:
+    return await reminders.announce(bot, store, NEW, now=now, base_url=BASE)
+
+
+async def test_an_approved_server_is_told_once(store: DynamoDBApprovals) -> None:
+    store.add(COLLECTION, NEW, "2026-12-16", "Test server")
+    bot = FakeDiscord()
+    assert await tell(bot, store) == "posted"
+    for day in range(9):
+        assert await tell(bot, store, NOW + timedelta(days=day)) is None
+    [(channel, text)] = bot.sent
+    assert channel == CHANNEL and f"<{BASE}/mcp>" in text and "approved" in text and "@" not in text
+    assert "Test server" not in text
+    assert store.notices() == ({}, {NEW: ("2026-12-16", "posted")})  # not mistaken for a reminder
+
+
+async def test_a_server_approved_before_the_bot_is_added_is_told_later(store: DynamoDBApprovals) -> None:
+    store.add(COLLECTION, NEW, "2026-12-16")
+
+    class NotThere(FakeDiscord):
+        async def guild(self, guild_id: str) -> dict[str, Any]:
+            raise NotFound("no")
+
+    assert await tell(NotThere(), store) is None and store.notices() == ({}, {})
+    assert await tell(FakeDiscord(), store, NOW + timedelta(days=3)) == "posted"
+
+
+@pytest.mark.parametrize("approved_on", [None, "2026-12-01"])
+async def test_unapproved_and_long_approved_servers_hear_nothing(approved_on: str | None, store: DynamoDBApprovals) -> None:
+    if approved_on:
+        store.add(COLLECTION, NEW, approved_on)
+    else:
+        store.add(REQUESTS, NEW, "2026-12-16")
+    bot = FakeDiscord()
+    assert await tell(bot, store) is None and bot.sent == []
+
+
+@pytest.mark.parametrize(
+    ("bot", "outcome"),
+    [
+        (FakeDiscord(guild={"system_channel_id": None}), "not posted"),
+        (FakeDiscord(guild={"nsfw_level": 3}), "not posted"),
+        (FakeDiscord(error=NotFound("no")), "not posted"),
+        (FakeDiscord(error=PostUnconfirmed("?")), "unclear"),
+    ],
+)
+async def test_an_approval_notice_is_never_tried_twice(bot: FakeDiscord, outcome: str, store: DynamoDBApprovals) -> None:
+    store.add(COLLECTION, NEW, "2026-12-16")
+    assert await tell(bot, store) == outcome
+    assert await tell(FakeDiscord(), store) is None
+    assert store.notices()[1] == {NEW: ("2026-12-16", outcome)}
+
+
+async def test_one_failure_does_not_stop_the_other_approval_notices(store: DynamoDBApprovals) -> None:
+    for gid in (NEW, OTHER):
+        store.add(COLLECTION, gid, "2026-12-16")
+
+    class FirstFails(FakeDiscord):
+        async def guild(self, guild_id: str) -> dict[str, Any]:
+            if guild_id == NEW:
+                raise RuntimeError("bug")
+            return self.guild_data
+
+    bot = FirstFails()
+    await reminders.announce_all(bot, store, [NEW, OTHER], now=NOW, base_url=BASE)
+    assert len(bot.sent) == 1
+
+
+def test_the_daily_run_tells_newly_approved_servers(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime.now(UTC)
+    _, calls = whole_run(monkeypatch, BASE, {OTHER: now}, approved_on=now.date().isoformat())
+    [(_, path, body)] = [c for c in calls if c[0] == "POST"]
+    assert path == f"/channels/{CHANNEL}/messages" and "is approved" in body["content"]
+    assert body["allowed_mentions"] == {"parse": [], "replied_user": False}
+
+
+def test_the_operator_page_event_only_posts_that_notice(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime.now(UTC)
+    joined = {ENDING: now - timedelta(days=8), OTHER: now}  # ENDING is due to be left, but not by this run
+    table, calls = whole_run(monkeypatch, BASE, joined, now.date().isoformat(), {"approved": OTHER})
+    assert [c[0] for c in calls] == ["GET", "GET", "POST"] and not [c for c in calls if ENDING in c[1]]
+    assert {k[0] for k in table.items} == {COLLECTION, REMINDERS}
+
+
+@pytest.mark.parametrize("value", [None, "", "abc", 5, ["1"], "../users/@me", ENDING])
+def test_a_bad_or_unapproved_id_from_the_event_does_nothing(value: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime.now(UTC)
+    _, calls = whole_run(monkeypatch, BASE, {ENDING: now - timedelta(days=8)}, now.date().isoformat(), {"approved": value})
+    assert calls == []
+
+
+def test_the_event_never_starts_a_clean_up_with_a_fixed_server_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app_secrets, "load_or_env", lambda: app_secrets.Secrets("t", "c", "j", "s"))
+    monkeypatch.setattr(config, "ALLOWED_GUILD_IDS", frozenset({OTHER}))
+    monkeypatch.setattr(config, "BASE_URL", BASE)
+    monkeypatch.setattr(cleanup, "leave_unapproved", None)  # calling it would fail
+    assert cleanup.handler({"approved": OTHER}, None) == {}

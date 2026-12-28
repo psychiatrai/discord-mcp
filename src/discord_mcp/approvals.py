@@ -25,7 +25,7 @@ REQUESTS = "server-request"  # pending requests from the Request access page
 UNAPPROVED = "unapproved-servers"
 UNAPPROVED_KEY = "latest"
 UNAPPROVED_TTL_SECONDS = 3 * 24 * 3600  # an old list goes away if the clean-up stops running
-# One record per notice the clean-up tried to post in an unapproved server (reminders.py): server ID, date, how it went.
+# One record per notice the bot tried to post by itself (reminders.py): server ID, which notice, date, how it went.
 REMINDERS = "access-reminder"
 REMINDER_TTL_SECONDS = 14 * 24 * 3600  # longer than the 7 days a server has, so no notice is repeated
 CACHE_SECONDS = 60.0
@@ -147,7 +147,7 @@ class DynamoDBApprovals:
                 return item["added_on"]["S"], servers, int(item["unchecked"]["N"])
         return None
 
-    # --- reminders to unapproved servers: written by reminders.py, shown on the operator page ---
+    # --- the bot's own notices: written by reminders.py, shown on the operator page ---
 
     async def has_request(self, guild_id: str) -> bool:
         return await self._exists(REQUESTS, guild_id)
@@ -179,13 +179,20 @@ class DynamoDBApprovals:
     def finish_reminder(self, guild_id: str, stage: str, joined: datetime, date: str, outcome: str) -> None:
         self._client.put_item(TableName=self._table, Item=self._reminder(guild_id, stage, joined, date, outcome))
 
-    def reminders(self) -> dict[str, tuple[str, str]]:
-        """Server ID to the latest notice: (date, how it went)."""
-        out: dict[str, tuple[str, str]] = {}
+    def approved_on(self, guild_id: str) -> str | None:
+        """The day a server was approved (YYYY-MM-DD), read fresh; None if it isn't approved."""
+        found = self._client.get_item(TableName=self._table, Key=self._key(COLLECTION, guild_id), ConsistentRead=True)
+        return str(found["Item"]["added_on"]["S"]) if "Item" in found else None
+
+    def notices(self) -> tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]:
+        """The latest reminder and the latest approval notice, each as server ID to (date, how it went)."""
+        reminders: dict[str, tuple[str, str]] = {}
+        approvals: dict[str, tuple[str, str]] = {}
         for item in self._items(REMINDERS):
-            guild_id = item["key"]["S"].partition("#")[0]
+            guild_id, _, rest = item["key"]["S"].partition("#")
+            out = approvals if rest.endswith("#approved") else reminders
             out[guild_id] = max(out.get(guild_id, ("", "")), (item["added_on"]["S"], item["outcome"]["S"]))
-        return out
+        return reminders, approvals
 
     def list_ids(self, collection: str) -> list[str]:
         return [id_ for id_, _ in self.list_entries(collection)]

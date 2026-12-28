@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from discord_mcp import admin as admin_module
-from discord_mcp.admin import CALLBACK, COOKIE, PATH, Admin, build
+from discord_mcp.admin import announcer, CALLBACK, COOKIE, PATH, Admin, build
 from discord_mcp.approvals import BLOCKED_USERS, COLLECTION, REQUESTS, DynamoDBApprovals
 from discord_mcp.request_access import Signer
 from discord_mcp.usage_report import UsageReport
@@ -480,3 +480,57 @@ async def test_the_last_reminder_is_shown_for_each_server() -> None:
     page = (await site.sign_in()).text
     for text in ("Reminder posted on 2026-12-24.", "couldn't be posted on 2026-12-24", "Discord didn't confirm", "No reminder yet."):
         assert page.count(html.escape(text)) == 1
+
+
+async def test_approving_asks_for_the_notice_and_nothing_else_does() -> None:
+    site = Site()
+    told: list[str] = []
+
+    def announce(guild_id: str) -> None:
+        assert (COLLECTION, guild_id) in site.saved() and (REQUESTS, guild_id) not in site.saved()  # saved first
+        told.append(guild_id)
+
+    site.admin._announce = announce
+    session = await site.session()
+    await site.client.post(PATH, data=press(session, "decline", WAITING_2))
+    assert told == []
+    await site.client.post(PATH, data=press(session))
+    await site.client.post(PATH, data=press(session))  # pressed twice
+    await site.client.post(PATH, data=press(session, "remove"))
+    assert told == [WAITING]
+
+
+async def test_an_approval_stands_when_the_notice_cannot_start(caplog: pytest.LogCaptureFixture) -> None:
+    site = Site()
+
+    def announce(guild_id: str) -> None:
+        raise RuntimeError("secret detail")
+
+    site.admin._announce = announce
+    page = await site.client.post(PATH, data=press(await site.session()))
+    assert page.status_code == 200 and "Approved." in page.text and (COLLECTION, WAITING) in site.saved()
+    assert "secret detail" not in caplog.text + page.text
+
+
+async def test_the_page_says_whether_an_approved_server_was_told() -> None:
+    site = Site()
+    now = datetime.datetime.now(datetime.UTC)
+    for i, outcome in enumerate(["posted", "not posted", "unclear", ""]):
+        gid = str(100000000000000040 + i)
+        site.store.add(COLLECTION, gid, "2026-12-24", "Server")
+        if outcome:
+            site.store.finish_reminder(gid, "approved", now, "2026-12-24", outcome)
+    page = (await site.sign_in()).text
+    for text in ("The bot told this server on 2026-12-24", "The bot couldn't tell this server", "The bot may have told this server on 2026-12-24"):
+        assert page.count(html.escape(text)) == 1
+
+
+def test_the_notice_is_asked_for_without_waiting() -> None:
+    calls: list[dict[str, Any]] = []
+
+    class Lambda:
+        def invoke(self, **kw: Any) -> None:
+            calls.append(kw)
+
+    announcer("clean-up", "us-east-1", client=Lambda())(WAITING)
+    assert calls == [{"FunctionName": "clean-up", "InvocationType": "Event", "Payload": b'{"approved": "%s"}' % WAITING.encode()}]

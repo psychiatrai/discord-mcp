@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import html
+import json
 import logging
 import re
 import secrets
@@ -55,7 +56,7 @@ NONCE = re.compile(r"[A-Za-z0-9_-]{22}")
 USAGE_SECONDS = 10.0
 # Button: the list the entry must be on (it leaves that list), and what to say afterwards.
 FROM_LIST = {
-    "approve": (REQUESTS, "Approved. It takes effect within a minute."),
+    "approve": (REQUESTS, "Approved. It takes effect within a minute. The bot tells the server, once it has been added and if it can post there."),
     "decline": (REQUESTS, "Declined."),
     "remove": (COLLECTION, "Removed. It takes effect within a minute."),
     "unblock": (BLOCKED_USERS, "Unblocked. It takes effect within a minute."),
@@ -82,6 +83,7 @@ class Admin:
         operators: frozenset[str],
         store: DynamoDBApprovals,
         usage: UsageReport | None = None,
+        announce: Callable[[str], None] | None = None,
         http: httpx.AsyncClient | None = None,
     ) -> None:
         self._client_id = client_id
@@ -96,6 +98,7 @@ class Admin:
         self._operators = operators
         self._store = store
         self._usage = usage
+        self._announce = announce
         self._http = http or httpx.AsyncClient(timeout=15)
 
     async def start(self, request: Request) -> Response:
@@ -172,6 +175,11 @@ class Admin:
         if action == "approve":
             await asyncio.to_thread(self._store.add, COLLECTION, id_, _today(), listed[id_])
         await asyncio.to_thread(self._store.remove, collection, id_)
+        if action == "approve" and self._announce:
+            try:
+                await asyncio.to_thread(self._announce, id_)
+            except Exception as exc:  # the approval is saved; the daily clean-up posts the notice instead
+                log.warning("approval notice not started server=%s error=%s", id_, type(exc).__name__)
         if action == "decline" and id_ in dict(await asyncio.to_thread(self._store.list_entries, COLLECTION)):
             return f"{listed[id_] or id_}: The request is gone, but this server is still approved. Use Remove to stop it."
         return f"{listed[id_] or id_}: {done}"
@@ -208,12 +216,12 @@ class Admin:
         return data
 
     async def _list(self, session: str, message: str = "") -> Response:
-        waiting, approved, blocked, unasked, reminded, usage = await asyncio.gather(
+        waiting, approved, blocked, unasked, (reminded, told), usage = await asyncio.gather(
             asyncio.to_thread(self._store.list_entries, REQUESTS),
             asyncio.to_thread(self._store.list_entries, COLLECTION),
             asyncio.to_thread(self._store.list_entries, BLOCKED_USERS),
             asyncio.to_thread(self._store.unapproved),
-            asyncio.to_thread(self._store.reminders),
+            asyncio.to_thread(self._store.notices),
             self._usage_section(),
         )
 
@@ -238,7 +246,7 @@ class Admin:
         )
         # Removing takes two steps: open the row, read what happens, then press the button.
         servers = "".join(
-            f"<li>{label(gid, name)}<details><summary>Remove</summary><p>The connector stops working there within a minute, and "
+            f"<li>{label(gid, name)}{_told(told.get(gid))}<details><summary>Remove</summary><p>The connector stops working there within a minute, and "
             "the bot leaves at the next daily clean-up if it joined over 7 days ago. To come back, they must ask again.</p>"
             + form(button("remove", "Remove this server"), gid)
             + "</details></li>"
@@ -300,6 +308,19 @@ REMINDED = {
     "posted": "Reminder posted on {}.",
     "not posted": "A reminder couldn't be posted on {}: there's no system channel the bot may post in.",
 }
+
+
+TOLD = {
+    "posted": "The bot told this server on {} that it's approved.",
+    "not posted": "The bot couldn't tell this server that it's approved ({}): there's no system channel it may post in.",
+}
+
+
+def _told(last: tuple[str, str] | None) -> str:
+    if not last:
+        return ""
+    text = TOLD.get(last[1], "The bot may have told this server on {} that it's approved, but Discord didn't confirm it.")
+    return f"<br><span class='status'>{html.escape(text.format(last[0]))}</span>"
 
 
 def _reminded(last: tuple[str, str] | None) -> str:
@@ -413,6 +434,19 @@ def build(admin: Admin, about: str = SELF_HOSTED_ABOUT) -> Starlette:
     )
 
 
+def announcer(function: str, region: str, client: Any = None) -> Callable[[str], None]:
+    """Ask the clean-up function, which has the bot's sign-in and no URL, to tell a server it was approved."""
+    if client is None:
+        import boto3
+
+        client = boto3.client("lambda", region_name=region)
+
+    def announce(guild_id: str) -> None:
+        client.invoke(FunctionName=function, InvocationType="Event", Payload=json.dumps({"approved": guild_id}).encode())
+
+    return announce
+
+
 def create_app() -> Any:
     """ASGI app for the admin function (uvicorn behind the AWS Lambda Web Adapter)."""
     from discord_mcp import app_secrets, config, origin
@@ -432,6 +466,7 @@ def create_app() -> Any:
             operators=config.OPERATOR_USER_IDS,
             store=DynamoDBApprovals(config.DYNAMODB_TABLE, config.AWS_REGION),
             usage=UsageReport(config.USAGE_LOG_GROUP, config.AWS_REGION) if config.USAGE_LOG_GROUP else None,
+            announce=announcer(config.CLEANUP_FUNCTION, config.AWS_REGION) if config.CLEANUP_FUNCTION else None,
         ),
         about=config.about(config.ADMIN_BASE_URL),
     ), app_secrets.load_origin_secret())

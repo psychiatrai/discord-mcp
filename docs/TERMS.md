@@ -1,6 +1,6 @@
 # Terms of use: hosted Discord connector for Claude and ChatGPT
 
-*Effective date: 27 December 2026. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
+*Effective date: 28 December 2026. Operator: psychiatrai ("we"). Contact: info@psychiatr.ai.*
 
 An independent, open-source developer tool run by psychiatrai. It is not part of the psychiatrai mental-health
 platform or any clinic on it, and has no access to their systems or patient records. It isn't meant for health
@@ -18,7 +18,7 @@ information. Not affiliated with Discord, Anthropic or OpenAI.
      the bot in channels with health or other sensitive information.
    - **Until then:** a server we haven't approved gets nothing, even if the bot was added to it. If it isn't
      approved within 7 days of adding the bot, the bot leaves the server. Before that
-     it posts up to two reminders in the server's system channel, if it can.
+     it posts up to two reminders in the server's system channel, if it can. It posts one more notice there when we approve the server.
    - **Age-restricted channels, and servers Discord marks as age-restricted or explicit,** are never read or posted in.
      Server admins must also keep the bot out of any channel with sexually explicit content, gore, other adult content,
      gambling, or dangerous or regulated goods, even if the channel isn't labelled. If we learn of one, we may remove

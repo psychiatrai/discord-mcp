@@ -279,7 +279,8 @@ answer waits for a cold start.
 
 If you set `OperatorUserIds`, open `AdminUrl`, sign in with Discord. You can approve or decline
 requests, remove approved servers, block or unblock people, and see usage. It also lists servers that added the bot
-without asking for access, by server ID and join date, as of the last daily clean-up. The script below does the same, except usage and that list.
+without asking for access, by server ID and join date, as of the last daily clean-up. The script below does the same, except usage and that list,
+and a server approved with it is told at the next daily run instead of straight away.
 
 Run these with your own AWS credentials, with `AWS_REGION` set to the region you deployed to.
 Changes take effect within a minute.

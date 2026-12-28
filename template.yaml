@@ -228,6 +228,7 @@ Resources:
           DISCORD_MCP_ADMIN_KEY_SECRET_ID: !Ref AdminSessionKey
           DISCORD_MCP_ORIGIN_SECRET_ID: !If [HasDomain, !Ref OriginSecret, ""]
           DISCORD_MCP_USAGE_LOG_GROUP: !Ref LogGroup
+          DISCORD_MCP_CLEANUP_FUNCTION: discord-mcp-cleanup
           PYTHONPATH: /var/task
       FunctionUrlConfig:
         AuthType: NONE  # the page checks the Discord sign-in against OperatorUserIds
@@ -263,6 +264,9 @@ Resources:
                   dynamodb:LeadingKeys: [server-request, approved-server, blocked-user]
                 "Null":
                   dynamodb:LeadingKeys: "false"
+            - Effect: Allow  # to tell a server it was approved
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt CleanupFunction.Arn
             - Effect: Allow
               Action: logs:StartQuery
               Resource: !GetAtt LogGroup.Arn
@@ -552,7 +556,7 @@ Resources:
               - { EventType: viewer-request, FunctionARN: !GetAtt EdgeFunction.FunctionARN }
 
   # Once a day the bot leaves servers that weren't approved within 7 days of adding it (cleanup.py), and reminds the
-  # others to request access (reminders.py).
+  # others to request access (reminders.py). The operator page also asks it to tell a server it was approved.
   # A separate function with no URL, so nobody outside can trigger it.
   CleanupLogGroup:
     Type: AWS::Logs::LogGroup

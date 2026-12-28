@@ -156,3 +156,14 @@ def test_both_functions_only_answer_requests_from_cloudfront() -> None:
         assert variables["DISCORD_MCP_ORIGIN_SECRET_ID"] == {"Fn::If": ["HasDomain", {"Ref": "OriginSecret"}, ""]}
         readable = [r for s in _statements(function) if "secretsmanager:GetSecretValue" in _actions(s) for r in s["Resource"]]
         assert {"Fn::If": ["HasDomain", {"Ref": "OriginSecret"}, {"Ref": "AWS::NoValue"}]} in readable
+
+
+def test_only_the_operator_page_can_start_the_clean_up_function() -> None:
+    """It can post in servers and leave them, so nothing public may start it."""
+    invoke = {n: [s for s in _statements(n) if any(a.startswith("lambda:") for a in _actions(s))]
+              for n, r in RESOURCES.items() if r["Type"] == "AWS::Serverless::Function" and "Policies" in r["Properties"]}
+    [statement] = invoke.pop("AdminFunction")
+    assert statement["Action"] == "lambda:InvokeFunction" and statement["Resource"] == {"Fn::GetAtt": ["CleanupFunction", "Arn"]}
+    assert not any(invoke.values()) and "FunctionUrlConfig" not in RESOURCES["CleanupFunction"]["Properties"]
+    name = RESOURCES["AdminFunction"]["Properties"]["Environment"]["Variables"]["DISCORD_MCP_CLEANUP_FUNCTION"]
+    assert name == RESOURCES["CleanupFunction"]["Properties"]["FunctionName"]

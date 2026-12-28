@@ -21,8 +21,8 @@ when you ask it to, and post messages where your server admins allow it. Use it 
 - **Reads by default, posts only where allowed.** It can list servers, channels and threads, read
   messages and search recent history. It can post or reply only in channels where an admin has
   given the bot itself **Send Messages**. What @everyone may do doesn't count. There's no code that edits, deletes, reacts, sends DMs or changes settings. By itself, the bot does only two
-  other things: it leaves servers that weren't approved within 7 days, and before that it posts up to two reminders to
-  request access in the server's system channel, where it can. They ping nobody.
+  other things: it leaves servers that weren't approved within 7 days, and it posts its own short notices in the server's
+  system channel, where it can: up to two reminders to request access, and one when the server is approved. They ping nobody.
 - **Posting is clearly labelled and can't ping.** Posts come from the bot and end with
   "Posted via an AI assistant for @you". @everyone, @here, role and user mentions never notify anyone.
   A post with any line that starts "Posted via", even disguised in the common ways, is refused, so nobody can fake that line.
@@ -214,7 +214,9 @@ Your copy serves only servers you allow. Either set `AllowedGuildIds` (which bec
 Either way, a daily job (`discord-mcp-cleanup`) makes the bot leave any server that still isn't allowed
 7 days after the bot joined it. It runs at 05:00 UTC. When servers are approved one by one, it also posts up to two
 reminders with the Request access link in a server that hasn't asked: one within about a day of the bot joining and one
-about two days before it leaves. They go to the server's system channel, and only if @everyone can post there. If the bot joined your server more than 7 days before
+about two days before it leaves. They go to the server's system channel, and only if @everyone can post there.
+When you approve a server on the operator page, the bot says so in the same channel, straight away or, if it's added
+later, at the next daily run within 7 days of the approval. If the bot joined your server more than 7 days before
 you deploy, allow the server before the first run. If you revoke a server later, the bot leaves at the next
 run, because the 7 days count from when it joined.
 
@@ -277,7 +279,8 @@ answer waits for a cold start.
 
 If you set `OperatorUserIds`, open `AdminUrl`, sign in with Discord. You can approve or decline
 requests, remove approved servers, block or unblock people, and see usage. It also lists servers that added the bot
-without asking for access, by server ID and join date, as of the last daily clean-up. The script below does the same, except usage and that list.
+without asking for access, by server ID and join date, as of the last daily clean-up. The script below does the same, except usage and that list,
+and a server approved with it is told at the next daily run instead of straight away.
 
 Run these with your own AWS credentials, with `AWS_REGION` set to the region you deployed to.
 Changes take effect within a minute.
@@ -318,6 +321,7 @@ Calls to servers you haven't approved, or that are age-restricted, count in the 
 | `DISCORD_MCP_ADMIN_BASE_URL` | Optional public URL of the operator page, no trailing slash |
 | `DISCORD_MCP_OPERATOR_USER_IDS` | Discord user IDs that may use the operator page |
 | `DISCORD_MCP_USAGE_LOG_GROUP` | Log group the operator page counts usage from (the deploy sets it) |
+| `DISCORD_MCP_CLEANUP_FUNCTION` | Clean-up function the operator page asks to tell a server it was approved (the deploy sets it) |
 | `DISCORD_MCP_ADMIN_KEY_SECRET_ID` | Secret holding the operator page's own signing key (the deploy makes it) |
 | `DISCORD_MCP_SECRET_ID` | Secrets Manager secret name (default `discord-mcp`) |
 

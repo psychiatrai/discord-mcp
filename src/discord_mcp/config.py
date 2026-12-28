@@ -73,6 +73,8 @@ REQUESTS_TOPIC_ARN: str = os.environ.get("DISCORD_MCP_REQUESTS_TOPIC_ARN", "")
 # slash, and the Discord user IDs that may use it. With no IDs, there is no page.
 ADMIN_BASE_URL: str = os.environ.get("DISCORD_MCP_ADMIN_BASE_URL", "")
 OPERATOR_USER_IDS: frozenset[str] = _ids(os.environ.get("DISCORD_MCP_OPERATOR_USER_IDS", ""))
+# The clean-up function, which the operator page asks to tell a server it was approved. Empty: the next daily run tells it.
+CLEANUP_FUNCTION: str = os.environ.get("DISCORD_MCP_CLEANUP_FUNCTION", "")
 # The public server's log group, which the operator page counts usage from. Empty hides the usage section.
 USAGE_LOG_GROUP: str = os.environ.get("DISCORD_MCP_USAGE_LOG_GROUP", "")
 

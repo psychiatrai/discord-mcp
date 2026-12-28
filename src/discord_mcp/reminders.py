@@ -1,8 +1,11 @@
-"""Reminds servers that added the bot but never asked for access, before the bot leaves them.
+"""The bot's own notices: reminders to servers that never asked for access, and word that a server was approved.
 
-At most two short notices per join, posted by the daily clean-up in the server's system channel (where Discord puts its
+Reminders: at most two short ones per join, posted by the daily clean-up in the server's system channel (where Discord puts its
 own welcome messages): one soon after the bot joins and one about two days before it leaves. They ping nobody. The bot
 never sends direct messages: Discord's Developer Policy (rule 5) wants a person's explicit permission first.
+
+Approval: one notice, right after the operator approves the server (admin.py asks the clean-up function to post it), or on
+the daily run after the bot is added, if that comes later.
 
 The bot gets no permissions when it's added, so it can post only if @everyone can. When it can't, nothing is posted
 and the operator page says so.
@@ -12,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from discord_mcp.discord_api import NotFound, PostUnconfirmed, RateLimitedByDiscord, Rejected
@@ -22,8 +25,11 @@ log = logging.getLogger("discord_mcp")
 
 FIRST_UNTIL = timedelta(days=4)  # the first notice goes out on the first run after joining, or not at all after this
 LAST_FROM = timedelta(days=5)
+ANNOUNCE_WITHIN = timedelta(days=7)  # of the approval; servers approved long ago hear nothing
 MAX_PER_RUN = 50
-MAX_SECONDS = 120.0  # for all of a run's notices, so they can't use up the clean-up's time
+MAX_SECONDS = 90.0  # for a run's reminders, and again for its approval notices, so they can't use up the clean-up's time
+
+GUIDE = "https://github.com/psychiatrai/discord-mcp#how-it-keeps-your-server-safe"
 
 POSTED, NOT_POSTED, UNCLEAR = "posted", "not posted", "unclear"
 
@@ -40,6 +46,8 @@ class NoticeClient(Protocol):
 
 class ReminderStore(Protocol):
     async def has_request(self, guild_id: str) -> bool: ...
+
+    def approved_on(self, guild_id: str) -> str | None: ...
 
     def claim_reminder(self, guild_id: str, stage: str, joined: datetime, date: str) -> bool: ...
 
@@ -71,9 +79,17 @@ def notice(which: str, leaves_after: datetime, base_url: str) -> str:
     )
 
 
-async def _post(client: NoticeClient, guild_id: str, text: str) -> str:
+def approval_notice(base_url: str) -> str:
+    return (
+        "This server is approved, so members can now use it from Claude or ChatGPT. Add this address there as a connector "
+        f"and sign in with Discord:\n<{base_url}/mcp>\n"
+        "You only get channels you can already see in Discord. Server admins choose which channels the bot can read and "
+        f"post in: <{GUIDE}>"
+    )
+
+
+async def _post(client: NoticeClient, guild: dict[str, Any], text: str) -> str:
     try:
-        guild = await client.guild(guild_id)
         channel_id = guild.get("system_channel_id")
         # The bot never posts in age-restricted places, as the terms say.
         if not channel_id or guild.get("nsfw_level") not in ALLOWED_SERVER_LEVELS:
@@ -110,7 +126,11 @@ async def remind(
                     continue  # they asked, and it's our turn
                 if not await asyncio.to_thread(store.claim_reminder, guild_id, which, when, date):
                     continue
-                outcome = await _post(client, guild_id, notice(which, when + grace, base_url))
+                try:
+                    guild = await client.guild(guild_id)
+                except NotFound:
+                    guild = {}
+                outcome = await _post(client, guild, notice(which, when + grace, base_url))
                 counts[outcome] += 1
                 await asyncio.to_thread(store.finish_reminder, guild_id, which, when, date, outcome)
             except RateLimitedByDiscord:
@@ -127,3 +147,46 @@ async def remind(
         log.warning("reminders stopped: out of time")
     log.info("reminders done %s", " ".join(f"{k.replace(' ', '_')}={v}" for k, v in counts.items()))
     return counts
+
+
+async def announce(client: NoticeClient, store: ReminderStore, guild_id: str, *, now: datetime, base_url: str) -> str | None:
+    """Tell a server it was approved, once per approval. None if there's nothing to say, or the bot isn't there yet."""
+    day = await asyncio.to_thread(store.approved_on, guild_id)
+    if not day:
+        return None
+    approved = datetime.fromisoformat(day).replace(tzinfo=UTC)
+    if now - approved > ANNOUNCE_WITHIN:
+        return None
+    try:
+        guild = await client.guild(guild_id)
+    except NotFound:  # not added yet: the daily run looks again
+        return None
+    date = now.date().isoformat()
+    if not await asyncio.to_thread(store.claim_reminder, guild_id, "approved", approved, date):
+        return None
+    outcome = await _post(client, guild, approval_notice(base_url))
+    await asyncio.to_thread(store.finish_reminder, guild_id, "approved", approved, date, outcome)
+    log.info("approval notice server=%s outcome=%s", guild_id, outcome.replace(" ", "_"))
+    return outcome
+
+
+async def announce_all(client: NoticeClient, store: ReminderStore, guild_ids: list[str], *, now: datetime, base_url: str) -> None:
+    """The daily look at every approved server the bot is in. Never raises."""
+
+    async def run() -> None:
+        posts = 0
+        for guild_id in guild_ids:
+            try:
+                posts += await announce(client, store, guild_id, now=now, base_url=base_url) is not None
+            except RateLimitedByDiscord:
+                log.warning("approval notices stopped: rate limited")
+                return
+            except Exception as exc:  # the store or Discord is unreachable: go on with the next server
+                log.warning("approval notice failed server=%s error=%s", guild_id, type(exc).__name__)
+            if posts >= MAX_PER_RUN:
+                return
+
+    try:
+        await asyncio.wait_for(run(), MAX_SECONDS)
+    except TimeoutError:
+        log.warning("approval notices stopped: out of time")

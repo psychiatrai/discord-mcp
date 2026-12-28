@@ -27,7 +27,7 @@ posts one notice there saying so, with the connector's address.
 | Your AI assistant's OAuth client registration | So your assistant can sign you in | Same database | Deleted within a few days after 30 days without use |
 | Usage counters: your Discord user ID and how many reads and posts you made this minute, and how many access requests you made today | To limit reading to 60 and posting to 10 in each clock minute, and access requests to 5 a day | Same database | Expire within 2 minutes (2 days for access requests); deleted within a few days after that |
 | Slow mode: your Discord user ID, a channel ID and when you may post there again, only in channels with slow mode on | To apply the channel's slow mode to posts made through the bot | Same database | Expires with the wait; deleted within a few days after that |
-| Access requests: server ID, server name and request date | So we can review the request | Same database | Until we approve or decline it. Unanswered requests expire after 90 days and are deleted within a few days after that |
+| Access requests: server ID, server name, what the admin says the server is for, and request date | So we can review the request | Same database | Until we approve or decline it. Unanswered requests expire after 90 days and are deleted within a few days after that |
 | Approved servers: server ID, server name and approval date | To know which servers may use the service | Same database | Until the approval is revoked |
 | Unapproved servers the bot is in: server ID and the day the bot joined | So we can see which servers added the bot without asking for access | Same database | Replaced every day; expires after 3 days and is deleted within a few days after that |
 | Notices the bot posts by itself (reminders to unapproved servers, and word of an approval): server ID, when the bot joined or the server was approved, the date and whether the notice was posted | So a server gets each notice only once | Same database | Expires after 14 days; deleted within a few days after that |
@@ -41,7 +41,8 @@ Message content and search terms are never logged, and neither are server names.
 sign-in token for that one request, to check which servers they own or manage, and then drop it. We never
 store it, and Discord expires it by itself. The page sets one cookie, which lasts up to 15 minutes, to keep that sign-in secure. Signing in from Claude or ChatGPT also sets
 security cookies.
-When a request comes in, we get an email notice that holds only the server ID.
+When a request comes in, we get an email notice that holds only the server ID. Your answer about what the server is for
+is shown only to our team, and is deleted when we approve or decline the request. Please leave personal details out of it.
 
 ## What we don't keep
 

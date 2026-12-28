@@ -12,9 +12,10 @@ Run with the operator's own AWS credentials (not the Lambda's):
 
 Stored: the server ID, its name (from the access request, or --name) and the date. The Request
 access page checks that a request came from someone who manages the server; check that yourself
-for a server that didn't use the page. Before approving, also check that the server isn't
-age-restricted or aimed at children, and that it doesn't use the bot in channels with health or
-other sensitive information.
+for a server that didn't use the page. list-requests also shows what the admin said the server is for,
+which is deleted when you approve or decline. Approve unless the name or answer suggests something
+that isn't allowed: a server that is age-restricted or aimed at children, or that would use the bot in
+channels with health or other sensitive information. Revoke it if you learn otherwise.
 Changes take effect within a minute.
 """
 
@@ -47,6 +48,10 @@ def main(argv: list[str] | None = None, store: DynamoDBApprovals | None = None) 
     parser.add_argument("--name", help="Server name to show in lists (default: the name from its request)")
     args = parser.parse_args(argv)
     store = store or DynamoDBApprovals(config.DYNAMODB_TABLE, config.AWS_REGION)
+    if args.action == "list-requests":
+        for id_, name, purpose in store.requests():
+            print("\t".join([id_, name or "No name", purpose or "No answer"]))
+        return 0
     if args.action in LISTS:
         for id_, name in store.list_entries(LISTS[args.action]):
             print(f"{id_}\t{name}" if name else id_)

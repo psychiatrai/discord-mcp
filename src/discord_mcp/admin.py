@@ -216,14 +216,15 @@ class Admin:
         return data
 
     async def _list(self, session: str, message: str = "") -> Response:
-        waiting, approved, blocked, unasked, (reminded, told), usage = await asyncio.gather(
-            asyncio.to_thread(self._store.list_entries, REQUESTS),
+        asked, approved, blocked, unasked, (reminded, told), usage = await asyncio.gather(
+            asyncio.to_thread(self._store.requests),
             asyncio.to_thread(self._store.list_entries, COLLECTION),
             asyncio.to_thread(self._store.list_entries, BLOCKED_USERS),
             asyncio.to_thread(self._store.unapproved),
             asyncio.to_thread(self._store.notices),
             self._usage_section(),
         )
+        waiting = {gid: name for gid, name, _ in asked}
 
         def form(inner: str, id_: str = "") -> str:
             hidden = f'<input type="hidden" name="id" value="{html.escape(id_)}">' if id_ else ""
@@ -240,9 +241,10 @@ class Admin:
 
         requests = "".join(
             f"<fieldset><legend>{html.escape(name or 'No name')}</legend><p class='status'>Server ID {html.escape(gid)}</p>"
+            f"<p>What it's for: {f'<bdi>{html.escape(purpose)}</bdi>' if purpose else 'no answer, because they asked before this question was added'}</p>"
             + form(button("approve", "Approve", "btn") + " " + button("decline", "Decline"), gid)
             + "</fieldset>"
-            for gid, name in waiting
+            for gid, name, purpose in asked
         )
         # Removing takes two steps: open the row, read what happens, then press the button.
         servers = "".join(
@@ -261,16 +263,17 @@ class Admin:
             + form(button("refresh", "Refresh"))
             + "<h2>Waiting for approval</h2>"
             + (
-                "<p>Approve only servers you recognise or have checked. They mustn't be age-restricted or aimed at "
-                "children, or let the bot into channels with adult content, gore, gambling, dangerous or regulated "
-                "goods, or health or other sensitive information.</p>" + requests
+                "<p>Approve a server unless its name or answer suggests something we don't allow: a server that is "
+                "age-restricted or aimed at children, or that would let the bot into channels with adult content, gore, "
+                "gambling, dangerous or regulated goods, or health or other sensitive information. Whoever asked has "
+                "confirmed that none of this applies. If you learn otherwise later, remove the server below.</p>" + requests
                 if requests
                 else "<p>No servers are waiting.</p>"
             )
-            + _unasked_html(unasked, {gid for gid, _ in [*waiting, *approved]}, reminded)
+            + _unasked_html(unasked, {*waiting, *(gid for gid, _ in approved)}, reminded)
             + "<h2>Approved servers</h2>"
             + (f"<ul>{servers}</ul>" if servers else "<p>No servers are approved yet.</p>")
-            + _usage_html(usage, {**dict(waiting), **dict(approved)}, {gid for gid, _ in approved})
+            + _usage_html(usage, {**waiting, **dict(approved)}, {gid for gid, _ in approved})
             + "<h2>Blocked people</h2><p>Block someone after a misuse report. They can't use the connector in any server.</p>"
             + (f"<ul>{people}</ul>" if people else "<p>Nobody is blocked.</p>")
             + form(

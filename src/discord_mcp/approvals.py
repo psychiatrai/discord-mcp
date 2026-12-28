@@ -96,15 +96,18 @@ class DynamoDBApprovals:
     # --- operator actions (scripts/approve_server.py) ---
 
     def add(
-        self, collection: str, id_: str, date: str, name: str | None = None, *, expires_at: int | None = None
+        self, collection: str, id_: str, date: str, name: str | None = None, *, expires_at: int | None = None, purpose: str = ""
     ) -> None:
         """date is when it was added (YYYY-MM-DD). name is only kept for servers. expires_at (epoch
-        seconds) lets DynamoDB delete the record, used for unanswered access requests."""
+        seconds) lets DynamoDB delete the record, used for unanswered access requests. purpose is what the admin said the
+        server is for; it's kept only with the request, so it goes when the request does."""
         item: dict[str, Any] = {**self._key(collection, id_), "added_on": {"S": date}}
         if expires_at is not None:
             item["ttl"] = {"N": str(expires_at)}
         if name and collection != BLOCKED_USERS:
             item["name"] = {"S": name[:100]}
+        if purpose and collection == REQUESTS:
+            item["purpose"] = {"S": purpose}
         self._client.put_item(TableName=self._table, Item=item)
 
     def name_of(self, collection: str, id_: str) -> str | None:
@@ -200,6 +203,12 @@ class DynamoDBApprovals:
     def list_entries(self, collection: str) -> list[tuple[str, str]]:
         """(ID, name) pairs; name is empty when none was saved."""
         return [(i["key"]["S"], i.get("name", {}).get("S", "")) for i in self._items(collection)]
+
+    def requests(self) -> list[tuple[str, str, str]]:
+        """(server ID, name, what the server is for) of each open request. Older requests have no answer."""
+        return [
+            (i["key"]["S"], i.get("name", {}).get("S", ""), i.get("purpose", {}).get("S", "")) for i in self._items(REQUESTS)
+        ]
 
     def _items(self, collection: str) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
